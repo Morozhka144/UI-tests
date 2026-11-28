@@ -2267,6 +2267,10 @@ do
             end)
 
             if door then
+              if door:FindFirstChild("Lock") or door:FindFirstChild("UnlockPrompt", true)
+                or currentRoom:FindFirstChild("KeyObtain", true) or currentRoom:FindFirstChild("Key", true) then
+                handleKeyAndUnlock(currentRoom, door)
+              end
               openRoomDoor(door)
             end
             return
@@ -13410,6 +13414,12 @@ local function UpdateSeekState(room, roomNum)
       MarkSeekDone(curNum)
       return false
     end
+    local gd = GetGameData()
+    local cv = gd and gd:FindFirstChild("ChaseInSession")
+    if cv ~= nil and cv.Value == false and not SeekEntityNearby() and (KnobFarm.SeekDoorsSkipped or 0) >= 5 then
+      MarkSeekDone(curNum)
+      return false
+    end
     return true
   end
 
@@ -15046,6 +15056,11 @@ local function handleRoom(room, door)
   KnobFarm.Teleporting = false
   pcall(function()
     if ui.PhantomNoclip then
+      local c = localPlayer and localPlayer.Character
+      if c and c:FindFirstChild("HumanoidRootPart") then
+        ui.PhantomNoclip:Set(false)
+        task.wait(0.05)
+      end
       ui.PhantomNoclip:Set(true)
     end
     if hadNoclip50 and ui.Noclip and not setting("Noclip") then
@@ -15515,6 +15530,35 @@ local function StepSeek(char, hum, root, room, roomNum)
 
   if door then
     local doorPart = door:FindFirstChild("Door") or door:FindFirstChild("Hidden") or door.PrimaryPart
+
+    -- Проверка ключа в комнате при Seek / Door Skip: сначала тепаемся к ключу и берем его
+    do
+      local lockId = door:GetAttribute("LockID")
+      local keyObj, keyPos = FindRoomKey(targetRoom)
+      if keyObj and keyPos and not HasKeyTool(lockId) then
+        root.CFrame = CFrame.new(keyPos + Vector3.new(0, 1.2, 0))
+        root.AssemblyLinearVelocity = Vector3.zero
+        local keyPrompt = (keyObj:IsA("ProximityPrompt") and keyObj) or keyObj:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if keyPrompt then
+          FirePrompt(keyPrompt, false, true)
+        end
+        task.wait(0.15)
+      end
+
+      local locked, lockPrompt = IsDoorLocked(door)
+      if locked then
+        EnsureKeyInHand(lockId)
+        if doorPart then
+          root.CFrame = doorPart.CFrame * CFrame.new(0, 0, 3)
+          root.AssemblyLinearVelocity = Vector3.zero
+        end
+        if lockPrompt then
+          FirePrompt(lockPrompt, false, true)
+        end
+        task.wait(0.15)
+      end
+    end
+
     -- TEMP DEBUG (Seek diagnostics, removed once the chase stall is understood)
     if tick() - (KnobFarm._seekDbg or 0) > 0.8 then
       KnobFarm._seekDbg = tick()
@@ -15534,9 +15578,9 @@ local function StepSeek(char, hum, root, room, roomNum)
       pcall(function() door.ClientOpen:FireServer() end)
     end
 
-    -- Фиксируем пропуск двери (считаем каждую новую комнату один раз)
+    -- Фиксируем пропуск двери (считаем каждую новую комнату один раз, если дверь не осталась под замком)
     local currentTargetNum = GetLatestRoomNum() or curRoomNum
-    if currentTargetNum ~= KnobFarm.LastSkippedRoom then
+    if not IsDoorLocked(door) and currentTargetNum ~= KnobFarm.LastSkippedRoom then
       KnobFarm.LastSkippedRoom = currentTargetNum
       KnobFarm.SeekDoorsSkipped = (KnobFarm.SeekDoorsSkipped or 0) + 1
     end
