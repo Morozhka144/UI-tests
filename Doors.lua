@@ -14709,6 +14709,7 @@ local function handleRoom(room, door)
 
   -- Если замок уже открыт/исчез — НЕ ищем книги и не идем за листом назад, сразу к выходу!
   local isAlreadyOpened = (not padlock or not padlock.Parent) and (KnobFarm.LibraryPadlockSeen or not libraryBooksPresent())
+  local lockSolved50 = isAlreadyOpened
   local hadNoclip50 = setting("Noclip") or false
   local function disableNoclipForDoor50TP()
     KnobFarm.Teleporting = true
@@ -14862,25 +14863,18 @@ local function handleRoom(room, door)
       sheetWasPresent = true
     end
 
-    -- 4. Телепорт к двери / замку библиотеки (как Door Skip)
+    -- 4. Идет к двери / замку по полу
     local padPart = (padlock and padlock:IsA("BasePart") and padlock)
       or (padlock and padlock:FindFirstChildWhichIsA("BasePart", true))
       or (door2 and door2:FindFirstChild("Door"))
       or (door2 and door2.PrimaryPart)
 
     if padPart and padlock and padlock.Parent then
-      KnobFarm.SetStatus("Room 50: Teleporting to Door / Padlock...")
+      KnobFarm.SetStatus("Room 50: Walking to Door / Padlock...")
       local padPos = (padPart:IsA("BasePart") and padPart.Position) or padPart:GetPivot().Position
+      local floorPos = GetFloorPosition(padPos) or padPos
       WaitFigureClear(padPos, 20)
-      disableNoclipForDoor50TP()
-      do
-        local tpChar = localPlayer and localPlayer.Character
-        local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
-        if tpRoot then
-          tpRoot.CFrame = padPart.CFrame * CFrame.new(0, 0, 2.5)
-          tpRoot.AssemblyLinearVelocity = Vector3.zero
-        end
-      end
+      NavigateTo(floorPos, padPart, "Door Padlock", 10.0, "Door")
       task.wait(0.3)
     end
 
@@ -14918,10 +14912,12 @@ local function handleRoom(room, door)
       local t = tick()
       while KnobFarm.Active and not _Unloading and PlayerAlive() and (tick() - t < 12) do
         if sheetWasPresent and not hasSheet() then
+          lockSolved50 = true
           KnobFarm.SetStatus("Room 50: Sheet consumed! Lock opened.")
           break
         end
         if not padlock or not padlock.Parent then
+          lockSolved50 = true
           KnobFarm.SetStatus("Room 50: Padlock opened/removed!")
           break
         end
@@ -14932,7 +14928,10 @@ local function handleRoom(room, door)
     -- Замок не открылся: без кода не уходим. Добираем недособранные книги и повторяем код.
     local solveStart = tick()
     while padlock and padlock.Parent and KnobFarm.Active and not _Unloading and PlayerAlive() and tick() - solveStart < 90 do
-      if sheetWasPresent and not hasSheet() then break end
+      if sheetWasPresent and not hasSheet() then
+        lockSolved50 = true
+        break
+      end
       KnobFarm.SetStatus("Room 50: code not accepted yet - retrying...")
       local code = Functions and Functions.GetLibraryCode and Functions.GetLibraryCode()
       if code and not string.find(code, "_") then
@@ -14940,36 +14939,28 @@ local function handleRoom(room, door)
           pcall(function() remotesFolder.PL:FireServer(code) end)
         end
       else
-        KnobFarm.Teleporting = false
-        pcall(function()
-          if ui.PhantomNoclip and not setting("PhantomNoclip") then
-            ui.PhantomNoclip:Set(true)
-          end
-        end)
         scanBooks()
         for _, b in ipairs(books) do
           if b.Parent then KnobFarm.LootedObjects[b] = nil end
         end
         collectBooks()
-        if padPart and padlock and padlock.Parent then
-          local padPos = (padPart:IsA("BasePart") and padPart.Position) or padPart:GetPivot().Position
-          WaitFigureClear(padPos, 20)
-          disableNoclipForDoor50TP()
-          do
-            local tpChar = localPlayer and localPlayer.Character
-            local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
-            if tpRoot then
-              tpRoot.CFrame = padPart.CFrame * CFrame.new(0, 0, 2.5)
-              tpRoot.AssemblyLinearVelocity = Vector3.zero
-            end
-          end
-        end
       end
       task.wait(1.0)
     end
+    if not padlock or not padlock.Parent then
+      lockSolved50 = true
+    end
   end
 
-  -- 6. Телепорт к двери 51 и открытие через Door Skip
+  if not lockSolved50 or not KnobFarm.Active or _Unloading or not PlayerAlive() then
+    SetCrouched(false)
+    KnobFarm.DisableGodmodeForBoss = false
+    KnobFarm.AvoidFigure = false
+    KnobFarm.Teleporting = false
+    return
+  end
+
+  -- 6. Телепорт к двери 51 и открытие через Door Skip (ТОЛЬКО если замок решен)
   disableNoclipForDoor50TP()
   SetFeature("Godmode", true)
   KnobFarm.SetStatus("Room 50: Teleporting to Door 51...")
