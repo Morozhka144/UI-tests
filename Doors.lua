@@ -14709,6 +14709,26 @@ local function handleRoom(room, door)
 
   -- Если замок уже открыт/исчез — НЕ ищем книги и не идем за листом назад, сразу к выходу!
   local isAlreadyOpened = (not padlock or not padlock.Parent) and (KnobFarm.LibraryPadlockSeen or not libraryBooksPresent())
+  local hadNoclip50 = setting("Noclip") or false
+  local function disableNoclipForDoor50TP()
+    KnobFarm.Teleporting = true
+    pcall(function()
+      if setting("PhantomNoclip") and ui.PhantomNoclip then
+        ui.PhantomNoclip:Set(false)
+      end
+      if setting("Noclip") and ui.Noclip then
+        ui.Noclip:Set(false)
+      end
+      local c = localPlayer and localPlayer.Character
+      if c then
+        for _, p in ipairs(c:GetDescendants()) do
+          if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+            p.CanCollide = true
+          end
+        end
+      end
+    end)
+  end
 
   if not isAlreadyOpened then
     -- 1. Настройки для комнаты 50
@@ -14842,18 +14862,25 @@ local function handleRoom(room, door)
       sheetWasPresent = true
     end
 
-    -- 4. Идет к двери / замку по полу
+    -- 4. Телепорт к двери / замку библиотеки (как Door Skip)
     local padPart = (padlock and padlock:IsA("BasePart") and padlock)
       or (padlock and padlock:FindFirstChildWhichIsA("BasePart", true))
       or (door2 and door2:FindFirstChild("Door"))
       or (door2 and door2.PrimaryPart)
 
     if padPart and padlock and padlock.Parent then
-      KnobFarm.SetStatus("Room 50: Walking to Door / Padlock...")
+      KnobFarm.SetStatus("Room 50: Teleporting to Door / Padlock...")
       local padPos = (padPart:IsA("BasePart") and padPart.Position) or padPart:GetPivot().Position
-      local floorPos = GetFloorPosition(padPos) or padPos
       WaitFigureClear(padPos, 20)
-      NavigateTo(floorPos, padPart, "Door Padlock", 10.0, "Door")
+      disableNoclipForDoor50TP()
+      do
+        local tpChar = localPlayer and localPlayer.Character
+        local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
+        if tpRoot then
+          tpRoot.CFrame = padPart.CFrame * CFrame.new(0, 0, 2.5)
+          tpRoot.AssemblyLinearVelocity = Vector3.zero
+        end
+      end
       task.wait(0.3)
     end
 
@@ -14913,19 +14940,52 @@ local function handleRoom(room, door)
           pcall(function() remotesFolder.PL:FireServer(code) end)
         end
       else
+        KnobFarm.Teleporting = false
+        pcall(function()
+          if ui.PhantomNoclip and not setting("PhantomNoclip") then
+            ui.PhantomNoclip:Set(true)
+          end
+        end)
         scanBooks()
         for _, b in ipairs(books) do
           if b.Parent then KnobFarm.LootedObjects[b] = nil end
         end
         collectBooks()
+        if padPart and padlock and padlock.Parent then
+          local padPos = (padPart:IsA("BasePart") and padPart.Position) or padPart:GetPivot().Position
+          WaitFigureClear(padPos, 20)
+          disableNoclipForDoor50TP()
+          do
+            local tpChar = localPlayer and localPlayer.Character
+            local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
+            if tpRoot then
+              tpRoot.CFrame = padPart.CFrame * CFrame.new(0, 0, 2.5)
+              tpRoot.AssemblyLinearVelocity = Vector3.zero
+            end
+          end
+        end
       end
       task.wait(1.0)
     end
   end
 
-  -- 6. Открытие 51 двери и проход сквозь неё строго ВПЕРЕД в комнату 51
-  KnobFarm.SetStatus("Room 50: Opening Door 51...")
+  -- 6. Телепорт к двери 51 и открытие через Door Skip
+  disableNoclipForDoor50TP()
+  SetFeature("Godmode", true)
+  KnobFarm.SetStatus("Room 50: Teleporting to Door 51...")
+
   if door2 then
+    local d51Part = door2:FindFirstChild("Door") or door2:FindFirstChild("Hidden") or door2.PrimaryPart
+      or door2:FindFirstChildWhichIsA("BasePart", true)
+    do
+      local tpChar = localPlayer and localPlayer.Character
+      local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
+      if tpRoot and d51Part then
+        tpRoot.CFrame = d51Part.CFrame * CFrame.new(0, 0, 3)
+        tpRoot.AssemblyLinearVelocity = Vector3.zero
+      end
+    end
+    task.wait(0.15)
     pcall(OpenDoor, door2)
     pcall(function()
       for _, dp in ipairs(door2:GetDescendants()) do
@@ -14934,63 +14994,34 @@ local function handleRoom(room, door)
     end)
   end
 
-  SetFeature("Godmode", true)
-
-  -- Проходим сквозь дверной проем 51 строго вперед (к коридору 51, никогда не назад!)
-  local curChar = localPlayer and localPlayer.Character
-  local curRoot = curChar and curChar:FindFirstChild("HumanoidRootPart")
-  local curHum = curChar and curChar:FindFirstChildOfClass("Humanoid")
-  if curRoot and curHum then
-    local d51Center = GetDoorCenter(door2)
-    local passDir = nil
-    local hidden = door2 and door2:FindFirstChild("Hidden")
-    local flatToDoor = d51Center and Vector3.new(d51Center.X - curRoot.Position.X, 0, d51Center.Z - curRoot.Position.Z)
-    local approachDir = (flatToDoor and flatToDoor.Magnitude > 0.5) and flatToDoor.Unit or nil
-
-    if hidden and hidden:IsA("BasePart") then
-      local lv = hidden.CFrame.LookVector
-      local flatLv = Vector3.new(lv.X, 0, lv.Z).Unit
-      if approachDir and flatLv:Dot(approachDir) < 0 then
-        passDir = -flatLv
-      else
-        passDir = flatLv
-      end
-    end
-    if not passDir then
-      passDir = approachDir or Vector3.new(0, 0, -1)
-    end
-
-    KnobFarm.SetStatus("Room 50: Passing Door 51 into Room 51...")
-    local passStart = tick()
-    while tick() - passStart < 2.5 and KnobFarm.Active and not _Unloading and PlayerAlive() do
-      local passedDot = d51Center and ((curRoot.Position - d51Center):Dot(passDir)) or 5
-      if passedDot >= 4.0 then break end
-      ApplyFarmSpeed(curHum)
-      curHum:Move(passDir, false)
-      task.wait(0.04)
-    end
-    if curHum then curHum:Move(Vector3.zero, false) end
-  end
-
-  -- 7. Идем к двери 52 через NavigateTo (обычный фарм пешком)
+  -- 7. Ждем дверь 52 и телепортируемся к ней через Door Skip
   local door3 = nil
-  local findStart = tick()
-  while tick() - findStart < 3.0 and not door3 and KnobFarm.Active and not _Unloading and PlayerAlive() do
-    door3 = findDoor()
-    if door3 then break end
-    task.wait(0.15)
+  do
+    local findStart = tick()
+    while tick() - findStart < 3.5 and not door3 and KnobFarm.Active and not _Unloading and PlayerAlive() do
+      door3 = findDoor()
+      if door3 then break end
+      if door2 and not door2:GetAttribute("Opened") then
+        pcall(OpenDoor, door2)
+      end
+      task.wait(0.25)
+    end
   end
 
   if door3 then
-    local d52Part = door3:FindFirstChild("Door") or door3.PrimaryPart
+    local d52Part = door3:FindFirstChild("Door") or door3:FindFirstChild("Hidden") or door3.PrimaryPart
       or door3:FindFirstChildWhichIsA("BasePart", true)
     if d52Part then
-      KnobFarm.SetStatus("Walking to Door 52...")
-      local d52Pos = d52Part.Position
-      local floorPos = GetFloorPosition(d52Pos) or d52Pos
-      NavigateTo(floorPos, d52Part, "Door 52", 10.0, "Door")
-
-      -- Открываем дверь 52
+      KnobFarm.SetStatus("Room 50: Teleporting to Door 52...")
+      do
+        local tpChar = localPlayer and localPlayer.Character
+        local tpRoot = tpChar and tpChar:FindFirstChild("HumanoidRootPart")
+        if tpRoot then
+          tpRoot.CFrame = d52Part.CFrame * CFrame.new(0, 0, 3)
+          tpRoot.AssemblyLinearVelocity = Vector3.zero
+        end
+      end
+      task.wait(0.15)
       pcall(OpenDoor, door3)
       pcall(function()
         for _, dp in ipairs(door3:GetDescendants()) do
@@ -14998,6 +15029,7 @@ local function handleRoom(room, door)
         end
       end)
       KnobFarm.OpenedDoors[door3] = true
+      task.wait(0.25)
     end
   end
 
@@ -15021,6 +15053,14 @@ local function handleRoom(room, door)
   KnobFarm.DisableGodmodeForBoss = false
   KnobFarm.AvoidFigure = false
   KnobFarm.Teleporting = false
+  pcall(function()
+    if ui.PhantomNoclip then
+      ui.PhantomNoclip:Set(true)
+    end
+    if hadNoclip50 and ui.Noclip and not setting("Noclip") then
+      ui.Noclip:Set(true)
+    end
+  end)
   KnobFarm.SetStatus("Room 50 completed! Resuming Knob Farm...")
   task.wait(0.5)
 end
