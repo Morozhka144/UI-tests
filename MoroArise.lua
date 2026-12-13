@@ -974,206 +974,352 @@ end
 -- Создание окна MoroElite
 local Window = Library:CreateWindow({
 	Title = "Moro Elite",
-	Subtitle = "Full Hub · Ghost & Auto Clear",
+	Subtitle = "Full Hub · Auto Farm, Dodge & Presets",
 	ToggleKey = Enum.KeyCode.RightShift,
 })
 
 Window:AddTabLabel("Main")
-local AttrTab = Window:CreateTab({ Name = "Attributes", Icon = "sparkles" })
-local AriseTab = Window:CreateTab({ Name = "Arise & Boss", Icon = "ghost" })
-local ProgTab = Window:CreateTab({ Name = "Progression", Icon = "compass" })
-local PresetsTab = Window:CreateTab({ Name = "Presets & Gear", Icon = "layers" })
-local FarmTab = Window:CreateTab({ Name = "Auto Farm", Icon = "zap" })
+local FarmTab = Window:CreateTab({ Name = "Farm & Progress", Icon = "swords" })
+local BossTab = Window:CreateTab({ Name = "Bosses & Dodge", Icon = "shield" })
+local PresetsTab = Window:CreateTab({ Name = "Gear & Presets", Icon = "layers" })
+local MiscTab = Window:CreateTab({ Name = "Exploits & Misc", Icon = "sparkles" })
 
 -- ===================================================================== --
---                           TAB: ATTRIBUTES                             --
+--                        TAB 1: FARM & PROGRESS                         --
 -- ===================================================================== --
-local AttrLeft = AttrTab:Column("left")
-local AttrRight = AttrTab:Column("right")
+local FarmLeft = FarmTab:Column("left")
+local FarmRight = FarmTab:Column("right")
 
-local UnlocksSec = AttrLeft:CreateSection({ Name = "Gamepasses & Unlocks", Icon = "key", Collapsible = true })
+local ClickSec = FarmLeft:CreateSection({ Name = "Auto Click & Rebirth", Icon = "mouse-pointer-click", Collapsible = true })
 
-UnlocksSec:AddToggle({
-	Name = "Unlock OP Auto Clicker",
-	Description = "Ставит auto_clicker_op_owned = true",
+ClickSec:AddToggle({
+	Name = "Auto Click (Server Remote)",
+	Description = "Отправляет реальные клики на сервер (сила растёт без анимации)",
 	Default = false,
 	Callback = function(state)
-		if state then
-			setAndProtectAttr("auto_clicker_op_owned", true, true)
-			Window:Notify({ Title = "Attributes", Text = "OP Auto Clicker разблокирован", Type = "success" })
-		else
-			removeProtectedAttr("auto_clicker_op_owned")
-			LocalPlayer:SetAttribute("auto_clicker_op_owned", false)
-		end
-	end,
-})
-
-UnlocksSec:AddDropdown({
-	Name = "Auto Clicker Mode",
-	Options = { "op", "free", "off" },
-	Default = tostring(LocalPlayer:GetAttribute("auto_clicker") or "off"),
-	Callback = function(val)
-		setAndProtectAttr("auto_clicker", val, true)
-		if Network and Network.set_auto_clicker and Network.set_auto_clicker.fire then
-			pcall(Network.set_auto_clicker.fire, val)
-		end
-		Window:Notify({ Title = "Auto Clicker", Text = "Режим: " .. tostring(val), Type = "info" })
-	end,
-})
-
-UnlocksSec:AddToggle({
-	Name = "Unlock Auto Rebirth",
-	Description = "Ставит auto_rebirth_owned = true",
-	Default = false,
-	Callback = function(state)
-		if state then
-			setAndProtectAttr("auto_rebirth_owned", true, true)
-			Window:Notify({ Title = "Attributes", Text = "Auto Rebirth разблокирован", Type = "success" })
-		else
-			removeProtectedAttr("auto_rebirth_owned")
-			LocalPlayer:SetAttribute("auto_rebirth_owned", false)
-		end
-	end,
-})
-
-UnlocksSec:AddToggle({
-	Name = "Enable Auto Rebirth (Attr)",
-	Description = "Ставит auto_rebirth = true",
-	Default = false,
-	Callback = function(state)
-		if state then
-			setAndProtectAttr("auto_rebirth", true, true)
-		else
-			removeProtectedAttr("auto_rebirth")
-			LocalPlayer:SetAttribute("auto_rebirth", false)
-		end
-	end,
-})
-
-UnlocksSec:AddToggle({
-	Name = "Protect Attributes from Reset",
-	Description = "Возвращает значения при сбросе игрой",
-	Default = true,
-	Callback = function(state)
-		protectAttributes = state
-	end,
-})
-
-UnlocksSec:AddButton({
-	Name = "Unlock All Client Passes",
-	Icon = "sparkles",
-	Primary = true,
-	Callback = function()
-		setAndProtectAttr("auto_clicker_op_owned", true, true)
-		setAndProtectAttr("auto_clicker", "op", true)
-		setAndProtectAttr("auto_rebirth_owned", true, true)
-		Window:Notify({ Title = "Moro Elite", Text = "Все клиентские пассы активированы!", Type = "success" })
-	end,
-})
-
-local EditorSec = AttrRight:CreateSection({ Name = "Custom Attribute Editor", Icon = "wrench", Collapsible = true })
-local customAttrName = ""
-local customAttrVal = ""
-local protectCustom = true
-
-EditorSec:AddTextbox({
-	Name = "Attribute Name",
-	Placeholder = "например: auto_clicker_op_owned",
-	Callback = function(val)
-		customAttrName = val
-	end,
-})
-
-EditorSec:AddTextbox({
-	Name = "Attribute Value",
-	Placeholder = "true / false / число / строка",
-	Callback = function(val)
-		customAttrVal = val
-	end,
-})
-
-EditorSec:AddToggle({
-	Name = "Lock Custom Attribute",
-	Default = true,
-	Callback = function(state)
-		protectCustom = state
-	end,
-})
-
-EditorSec:AddButton({
-	Name = "Apply Attribute",
-	Icon = "check",
-	Primary = true,
-	Callback = function()
-		local name = customAttrName:match("^%s*(.-)%s*$") or ""
-		if name == "" then
-			Window:Notify({ Title = "Ошибка", Text = "Введи имя атрибута", Type = "warning" })
-			return
-		end
-		local parsed = parseAttrValue(customAttrVal)
-		setAndProtectAttr(name, parsed, protectCustom)
+		autoClickRemote = state
 		Window:Notify({
-			Title = "Attribute Set",
-			Text = string.format("%s = %s", name, tostring(parsed)),
+			Title = "Auto Click",
+			Text = state and "Автокликер включён!" or "Автокликер выключен",
+			Type = state and "success" or "info",
+		})
+	end,
+})
+
+ClickSec:AddSlider({
+	Name = "Click Interval",
+	Min = 125,
+	Max = 500,
+	Default = 130,
+	Suffix = " ms",
+	Callback = function(val)
+		clickIntervalMs = tonumber(val) or 130
+	end,
+})
+
+ClickSec:AddToggle({
+	Name = "Auto Rebirth (Server Remote)",
+	Description = "Автоматически вызывает перерождение",
+	Default = false,
+	Callback = function(state)
+		autoRebirthRemote = state
+	end,
+})
+
+local function teleportToBestTrainingPad(onlyIfAlreadyTraining: boolean): boolean
+	local hrp = getHRP()
+	if not hrp then
+		return false
+	end
+
+	local currentPen = tonumber(LocalPlayer:GetAttribute("training_pen")) or 0
+	if onlyIfAlreadyTraining and currentPen <= 0 then
+		return false
+	end
+
+	local unlockedSet: { [number]: boolean } = {}
+	for _, s in ipairs(splitAttrList("training_unlocked")) do
+		local n = tonumber(s)
+		if n then
+			unlockedSet[n] = true
+		end
+	end
+
+	local pensCfg = SharedConfig and SharedConfig.training and SharedConfig.training.pens
+	if type(pensCfg) ~= "table" then
+		return false
+	end
+
+	local curMult = (pensCfg[currentPen] and tonumber(pensCfg[currentPen].multiplier)) or 0
+	local currentWorld = (StageLayout and tonumber(StageLayout.WORLD)) or 1
+	local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or currentWorld
+
+	if travelWorldForTraining and Network and Network.travel_world and Network.travel_world.fire then
+		local bestGlobalWorld = currentWorld
+		local bestGlobalMult = curMult
+		for penId, _ in pairs(unlockedSet) do
+			local cfg = pensCfg[penId]
+			if cfg and (tonumber(cfg.multiplier) or 0) > bestGlobalMult then
+				local w = tonumber(cfg.world) or currentWorld
+				if w <= worldOpen then
+					bestGlobalMult = tonumber(cfg.multiplier) or 0
+					bestGlobalWorld = w
+				end
+			end
+		end
+		if bestGlobalWorld > currentWorld then
+			pcall(Network.travel_world.fire, bestGlobalWorld)
+			return true
+		end
+	end
+
+	local tgFolder = workspace:FindFirstChild("TrainingGrounds", true)
+	if not tgFolder then
+		return false
+	end
+
+	local bestPenId: number? = nil
+	local bestMult = curMult
+	local bestZone: BasePart? = nil
+
+	for _, station in ipairs(tgFolder:GetChildren()) do
+		local penId = tonumber(station:GetAttribute("pen"))
+		if penId and unlockedSet[penId] then
+			local cfg = pensCfg[penId]
+			local mult = (cfg and tonumber(cfg.multiplier)) or 0
+			local zone = station:FindFirstChild("Zone")
+			if zone and zone:IsA("BasePart") and mult > bestMult then
+				bestMult = mult
+				bestPenId = penId
+				bestZone = zone
+			end
+		end
+	end
+
+	if bestPenId and bestZone and bestPenId ~= currentPen then
+		hrp.CFrame = CFrame.new(bestZone.Position + Vector3.new(0, 3, 0))
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		local cfg = pensCfg[bestPenId]
+		local padName = (cfg and cfg.name) or ("Station " .. tostring(bestPenId))
+		Window:Notify({
+			Title = "Training Upgrade",
+			Text = string.format("ТП на %s (x%s Power)", tostring(padName), tostring(bestMult)),
 			Type = "success",
 		})
-	end,
-})
+		return true
+	end
 
--- ===================================================================== --
---                          TAB: ARISE & BOSS                            --
--- ===================================================================== --
-local AriseLeft = AriseTab:Column("left")
-local AriseRight = AriseTab:Column("right")
+	return false
+end
 
-local AriseSec = AriseLeft:CreateSection({ Name = "Auto Arise", Icon = "ghost", Collapsible = true })
-
-AriseSec:AddToggle({
-	Name = "Auto Arise (In Range)",
-	Description = "Автоматически поднимает боссов в радиусе 30",
+ClickSec:AddToggle({
+	Name = "Auto TP to Better Training Pad",
+	Description = "Если открылась новая качалка после ребирта — тепает на неё",
 	Default = false,
 	Callback = function(state)
-		autoArise = state
+		autoTPBetterTraining = state
+		if state then
+			task.spawn(teleportToBestTrainingPad, true)
+		end
 	end,
 })
 
-AriseSec:AddToggle({
-	Name = "Auto Arise + TP to Boss",
-	Description = "Телепортируется к трупу босса и поднимает его",
+ClickSec:AddToggle({
+	Name = "Travel World for Better Training",
+	Description = "Переходить в новый мир, если лучшая качалка там",
 	Default = false,
 	Callback = function(state)
-		autoAriseTP = state
+		travelWorldForTraining = state
 	end,
 })
 
-AriseSec:AddToggle({
-	Name = "Return After Arise TP",
-	Description = "Возвращает обратно после поднятия босса",
+ClickSec:AddButton({
+	Name = "TP to Best Training Pad Now",
+	Icon = "zap",
+	Callback = function()
+		local moved = teleportToBestTrainingPad(false)
+		if not moved then
+			Window:Notify({ Title = "Training", Text = "Ты уже на лучшей доступной качалке!", Type = "info" })
+		end
+	end,
+})
+
+local function onTrainingUnlockedChanged()
+	if not running or not autoTPBetterTraining then
+		return
+	end
+	task.defer(function()
+		task.wait(0.35)
+		if running and autoTPBetterTraining then
+			teleportToBestTrainingPad(true)
+		end
+	end)
+end
+
+table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("training_unlocked"):Connect(onTrainingUnlockedChanged))
+table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("rebirths"):Connect(onTrainingUnlockedChanged))
+
+local RewardsSec = FarmLeft:CreateSection({ Name = "Gifts, Daily & Quests", Icon = "gift", Collapsible = true })
+
+local function claimAllGifts()
+	if not (Network and Network.claim_gift and Network.claim_gift.fire) then
+		return
+	end
+	for _, tier in ipairs({ "small", "medium", "large" }) do
+		pcall(Network.claim_gift.fire, tier)
+	end
+end
+
+RewardsSec:AddToggle({
+	Name = "Auto Claim Gifts",
+	Description = "Собирает 5m / 15m / 60m подарки по готовности",
 	Default = false,
 	Callback = function(state)
-		returnAfterAriseTP = state
+		autoClaimGifts = state
 	end,
 })
 
-AriseSec:AddButton({
-	Name = "Arise Ready Bosses Now",
-	Icon = "sparkles",
+RewardsSec:AddButton({
+	Name = "Claim All Gifts Now",
+	Icon = "gift",
 	Primary = true,
 	Callback = function()
-		local raised = scanAndArise(true)
+		claimAllGifts()
+		Window:Notify({ Title = "Gifts", Text = "Запрос на сбор подарков отправлен", Type = "info" })
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Claim Daily Reward",
+	Default = false,
+	Callback = function(state)
+		autoClaimDaily = state
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Claim Quests (Daily & Weekly)",
+	Description = "Автоматически забирает выполненные квесты",
+	Default = false,
+	Callback = function(state)
+		autoClaimQuests = state
+	end,
+})
+
+local CombatSec = FarmRight:CreateSection({ Name = "Auto Attack (Combat)", Icon = "swords", Collapsible = true })
+
+CombatSec:AddToggle({
+	Name = "Auto Attack: Regular Mobs",
+	Description = "Бьёт обычных мобов на стадии / в рифте",
+	Default = false,
+	Callback = function(state)
+		autoStrikeMobs = state
+	end,
+})
+
+CombatSec:AddToggle({
+	Name = "Auto Attack: Stage Bosses",
+	Description = "Бьёт боссов стадий (элиток)",
+	Default = false,
+	Callback = function(state)
+		autoStrikeStageBosses = state
+	end,
+})
+
+CombatSec:AddToggle({
+	Name = "Auto Attack: World Boss",
+	Description = "Бьёт мирового босса (раз в 8 мин) и его стражей",
+	Default = false,
+	Callback = function(state)
+		autoStrikeWorldBoss = state
+	end,
+})
+
+CombatSec:AddSlider({
+	Name = "Auto Attack Speed",
+	Min = 1,
+	Max = 10,
+	Default = 7,
+	Suffix = " lvl",
+	Callback = function(val)
+		strikeSpeedLevel = math.clamp(math.round(tonumber(val) or 7), 1, 10)
+	end,
+})
+
+local StageProgSec = FarmRight:CreateSection({ Name = "Stage Progression & Worlds", Icon = "compass", Collapsible = true })
+
+StageProgSec:AddToggle({
+	Name = "Auto Progress Stages",
+	Description = "Заходит на арену, бьёт мобов издалека и забирает победы",
+	Default = false,
+	Callback = function(state)
+		autoProgress = state
 		Window:Notify({
-			Title = "Auto Arise",
-			Text = raised > 0 and ("Попытка Arise отправлена (" .. raised .. ")") or "Нет готовых трупов боссов",
-			Type = raised > 0 and "success" or "info",
+			Title = "Auto Progress",
+			Text = state and "Авто-прохождение запущено!" or "Остановлено",
+			Type = state and "success" or "info",
 		})
 	end,
 })
 
-local DodgeSec = AriseRight:CreateSection({ Name = "Auto Dodge (All Attacks)", Icon = "shield", Collapsible = true })
+StageProgSec:AddButton({
+	Name = "Travel to Highest Unlocked World",
+	Icon = "globe",
+	Primary = true,
+	Callback = function()
+		local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or 1
+		if Network and Network.travel_world and Network.travel_world.fire then
+			pcall(Network.travel_world.fire, worldOpen)
+			Window:Notify({ Title = "World Travel", Text = "Переход в мир #" .. worldOpen, Type = "success" })
+		end
+	end,
+})
+
+local worldOptions: { string } = {}
+local worldNameMap: { [string]: number } = {}
+if SharedConfig and SharedConfig.worlds then
+	for idx, w in ipairs(SharedConfig.worlds) do
+		local label = string.format("%d. %s", idx, tostring(w.name or ("World " .. idx)))
+		table.insert(worldOptions, label)
+		worldNameMap[label] = idx
+	end
+else
+	table.insert(worldOptions, "1. World 1")
+	worldNameMap["1. World 1"] = 1
+end
+
+local selectedWorldIdx = 1
+StageProgSec:AddDropdown({
+	Name = "Select World",
+	Options = worldOptions,
+	Default = worldOptions[1],
+	Callback = function(val)
+		selectedWorldIdx = worldNameMap[val] or 1
+	end,
+})
+
+StageProgSec:AddButton({
+	Name = "Travel to Selected World",
+	Icon = "send",
+	Callback = function()
+		if Network and Network.travel_world and Network.travel_world.fire then
+			pcall(Network.travel_world.fire, selectedWorldIdx)
+			Window:Notify({ Title = "World Travel", Text = "Телепорт в мир #" .. selectedWorldIdx, Type = "info" })
+		end
+	end,
+})
+
+-- ===================================================================== --
+--                        TAB 2: BOSSES & DODGE                          --
+-- ===================================================================== --
+local BossLeft = BossTab:Column("left")
+local BossRight = BossTab:Column("right")
+
+local DodgeSec = BossLeft:CreateSection({ Name = "Auto Dodge (All Attacks)", Icon = "shield", Collapsible = true })
 
 DodgeSec:AddToggle({
 	Name = "Auto Dodge All Attacks",
-	Description = "Уклоняется от всех красных зон (мобы + боссы)",
+	Description = "Мгновенно уходит из всех красных зон, кругов и шахматных плит",
 	Default = false,
 	Callback = function(state)
 		autoDodge = state
@@ -1200,7 +1346,7 @@ DodgeSec:AddToggle({
 
 DodgeSec:AddToggle({
 	Name = "Return After Dodge",
-	Description = "Возвращает обратно после уклонения",
+	Description = "Возвращает обратно после окончания всех угроз",
 	Default = true,
 	Callback = function(state)
 		returnAfterDodge = state
@@ -1218,7 +1364,78 @@ DodgeSec:AddSlider({
 	end,
 })
 
-local BossTPSec = AriseRight:CreateSection({ Name = "Boss Teleport", Icon = "crosshair", Collapsible = true })
+local ColossusSec = BossLeft:CreateSection({ Name = "Shadow Colossus", Icon = "flame", Collapsible = true })
+
+ColossusSec:AddToggle({
+	Name = "Auto Shadow Colossus (Full AFK)",
+	Description = "Сам запускает бой, бьёт вблизи, доджит атаки и жмёт Заново",
+	Default = false,
+	Callback = function(state)
+		autoColossusFarm = state
+		Window:Notify({
+			Title = "Shadow Colossus",
+			Text = state and "Автофарм Колосса запущен!" or "Остановлен",
+			Type = state and "success" or "info",
+		})
+	end,
+})
+
+ColossusSec:AddButton({
+	Name = "Start / Retry Colossus Now",
+	Icon = "play",
+	Primary = true,
+	Callback = function()
+		if Network and Network.colossus_enter and Network.colossus_enter.fire then
+			pcall(Network.colossus_enter.fire)
+			Window:Notify({ Title = "Shadow Colossus", Text = "Запуск боя...", Type = "info" })
+		end
+	end,
+})
+
+local AriseSec = BossRight:CreateSection({ Name = "Auto Arise", Icon = "ghost", Collapsible = true })
+
+AriseSec:AddToggle({
+	Name = "Auto Arise (In Range)",
+	Description = "Автоматически поднимает боссов в радиусе 30",
+	Default = false,
+	Callback = function(state)
+		autoArise = state
+	end,
+})
+
+AriseSec:AddToggle({
+	Name = "Auto Arise + TP to Boss",
+	Description = "Телепортируется к трупу босса и поднимает его",
+	Default = false,
+	Callback = function(state)
+		autoAriseTP = state
+	end,
+})
+
+AriseSec:AddToggle({
+	Name = "Return After Arise TP",
+	Description = "Ждёт окончания шкалы Arise и возвращает обратно",
+	Default = false,
+	Callback = function(state)
+		returnAfterAriseTP = state
+	end,
+})
+
+AriseSec:AddButton({
+	Name = "Arise Ready Bosses Now",
+	Icon = "sparkles",
+	Primary = true,
+	Callback = function()
+		local raised = scanAndArise(true)
+		Window:Notify({
+			Title = "Auto Arise",
+			Text = raised > 0 and ("Попытка Arise отправлена (" .. raised .. ")") or "Нет готовых трупов боссов",
+			Type = raised > 0 and "success" or "info",
+		})
+	end,
+})
+
+local BossTPSec = BossRight:CreateSection({ Name = "Boss Teleports", Icon = "crosshair", Collapsible = true })
 
 BossTPSec:AddToggle({
 	Name = "Auto TP to Alive Boss",
@@ -1268,209 +1485,7 @@ BossTPSec:AddButton({
 })
 
 -- ===================================================================== --
---                          TAB: PROGRESSION                             --
--- ===================================================================== --
-local ProgLeft = ProgTab:Column("left")
-local ProgRight = ProgTab:Column("right")
-
-local AutoClearSec = ProgLeft:CreateSection({ Name = "Auto Progression & Combat", Icon = "swords", Collapsible = true })
-
-AutoClearSec:AddToggle({
-	Name = "Auto Attack: Regular Mobs",
-	Description = "Бьёт обычных мобов на стадии / в рифте",
-	Default = false,
-	Callback = function(state)
-		autoStrikeMobs = state
-	end,
-})
-
-AutoClearSec:AddToggle({
-	Name = "Auto Attack: Stage Bosses",
-	Description = "Бьёт боссов стадий (элиток)",
-	Default = false,
-	Callback = function(state)
-		autoStrikeStageBosses = state
-	end,
-})
-
-AutoClearSec:AddToggle({
-	Name = "Auto Attack: World Boss",
-	Description = "Бьёт мирового босса (раз в 8 мин) и его стражей",
-	Default = false,
-	Callback = function(state)
-		autoStrikeWorldBoss = state
-	end,
-})
-
-AutoClearSec:AddSlider({
-	Name = "Auto Attack Speed",
-	Min = 1,
-	Max = 10,
-	Default = 7,
-	Suffix = " lvl",
-	Callback = function(val)
-		strikeSpeedLevel = math.clamp(math.round(tonumber(val) or 7), 1, 10)
-	end,
-})
-
-AutoClearSec:AddToggle({
-	Name = "Auto Progress Stages",
-	Description = "Проходит стадии, забирает победы и переходит в новые миры",
-	Default = false,
-	Callback = function(state)
-		autoProgress = state
-		Window:Notify({
-			Title = "Auto Progress",
-			Text = state and "Авто-прохождение запущено!" or "Остановлено",
-			Type = state and "success" or "info",
-		})
-	end,
-})
-
-AutoClearSec:AddButton({
-	Name = "Travel to Highest Unlocked World",
-	Icon = "globe",
-	Primary = true,
-	Callback = function()
-		local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or 1
-		if Network and Network.travel_world and Network.travel_world.fire then
-			pcall(Network.travel_world.fire, worldOpen)
-			Window:Notify({ Title = "World Travel", Text = "Переход в мир #" .. worldOpen, Type = "success" })
-		end
-	end,
-})
-
-local ColossusSec = ProgLeft:CreateSection({ Name = "Shadow Colossus Auto Farm", Icon = "flame", Collapsible = true })
-
-ColossusSec:AddToggle({
-	Name = "Auto Shadow Colossus (Full AFK)",
-	Description = "Сам запускает бой, бьёт вблизи, доджит атаки и жмёт Заново",
-	Default = false,
-	Callback = function(state)
-		autoColossusFarm = state
-		Window:Notify({
-			Title = "Shadow Colossus",
-			Text = state and "Автофарм Колосса запущен!" or "Остановлен",
-			Type = state and "success" or "info",
-		})
-	end,
-})
-
-ColossusSec:AddButton({
-	Name = "Start / Retry Colossus Now",
-	Icon = "play",
-	Primary = true,
-	Callback = function()
-		if Network and Network.colossus_enter and Network.colossus_enter.fire then
-			pcall(Network.colossus_enter.fire)
-			Window:Notify({ Title = "Shadow Colossus", Text = "Запуск боя...", Type = "info" })
-		end
-	end,
-})
-
-local worldOptions: { string } = {}
-local worldNameMap: { [string]: number } = {}
-if SharedConfig and SharedConfig.worlds then
-	for idx, w in ipairs(SharedConfig.worlds) do
-		local label = string.format("%d. %s", idx, tostring(w.name or ("World " .. idx)))
-		table.insert(worldOptions, label)
-		worldNameMap[label] = idx
-	end
-else
-	table.insert(worldOptions, "1. World 1")
-	worldNameMap["1. World 1"] = 1
-end
-
-local selectedWorldIdx = 1
-AutoClearSec:AddDropdown({
-	Name = "Select World",
-	Options = worldOptions,
-	Default = worldOptions[1],
-	Callback = function(val)
-		selectedWorldIdx = worldNameMap[val] or 1
-	end,
-})
-
-AutoClearSec:AddButton({
-	Name = "Travel to Selected World",
-	Icon = "send",
-	Callback = function()
-		if Network and Network.travel_world and Network.travel_world.fire then
-			pcall(Network.travel_world.fire, selectedWorldIdx)
-			Window:Notify({ Title = "World Travel", Text = "Телепорт в мир #" .. selectedWorldIdx, Type = "info" })
-		end
-	end,
-})
-
-local GhostSec = ProgRight:CreateSection({ Name = "Ghost (Underground) & Movement", Icon = "eye-off", Collapsible = true })
-
-GhostSec:AddToggle({
-	Name = "Ghost Mode (Underground)",
-	Description = "Прячет твоё тело под землю от других игроков",
-	Default = false,
-	Callback = function(state)
-		setGhostMode(state)
-		Window:Notify({
-			Title = "Ghost Mode",
-			Text = state and "Персонаж скрыт под землёй!" or "Ghost выключен",
-			Type = state and "success" or "info",
-		})
-	end,
-})
-
-GhostSec:AddSlider({
-	Name = "Ghost Underground Depth",
-	Min = 5,
-	Max = 25,
-	Default = 10,
-	Suffix = " st",
-	Callback = function(val)
-		ghostDepth = tonumber(val) or 10
-	end,
-})
-
-GhostSec:AddToggle({
-	Name = "Custom WalkSpeed",
-	Default = false,
-	Callback = function(state)
-		customSpeedEnabled = state
-		local char = LocalPlayer.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not state and hum then
-			hum.WalkSpeed = 16
-		end
-	end,
-})
-
-GhostSec:AddSlider({
-	Name = "WalkSpeed",
-	Min = 16,
-	Max = 150,
-	Default = 45,
-	Suffix = " ws",
-	Callback = function(val)
-		customSpeedValue = tonumber(val) or 45
-	end,
-})
-
-GhostSec:AddToggle({
-	Name = "Infinite Jump",
-	Default = false,
-	Callback = function(state)
-		infiniteJumpEnabled = state
-	end,
-})
-
-GhostSec:AddToggle({
-	Name = "Noclip",
-	Default = false,
-	Callback = function(state)
-		noclipEnabled = state
-	end,
-})
-
--- ===================================================================== --
---                          TAB: PRESETS & GEAR                          --
+--                         TAB 3: GEAR & PRESETS                         --
 -- ===================================================================== --
 local PresetsLeft = PresetsTab:Column("left")
 local PresetsRight = PresetsTab:Column("right")
@@ -1546,59 +1561,6 @@ AutoPresetSec:AddDropdown({
 	Default = "best",
 	Callback = function(val)
 		presetStatMap[4] = val
-	end,
-})
-
-local ContextPresetSec = PresetsRight:CreateSection({ Name = "Context Auto-Switch", Icon = "repeat", Collapsible = true })
-
-ContextPresetSec:AddToggle({
-	Name = "Auto Preset on Training Pad",
-	Description = "На тренажёрке ставит пресет на Power, при выходе возвращает",
-	Default = false,
-	Callback = function(state)
-		autoPresetOnTraining = state
-		if not state and currentContextMode == "training" then
-			currentContextMode = "none"
-		end
-	end,
-})
-
-ContextPresetSec:AddToggle({
-	Name = "Auto Preset in Wins Room",
-	Description = "В зоне побед между стадиями ставит пресет на Wins, при выходе возвращает",
-	Default = false,
-	Callback = function(state)
-		autoPresetOnWinsRoom = state
-		if not state and currentContextMode == "wins" then
-			currentContextMode = "none"
-		end
-	end,
-})
-
-ContextPresetSec:AddDropdown({
-	Name = "Training (Power) Preset",
-	Options = { "1", "2", "3", "4" },
-	Default = "1",
-	Callback = function(val)
-		trainingPresetIdx = tonumber(val) or 1
-	end,
-})
-
-ContextPresetSec:AddDropdown({
-	Name = "Wins Room Preset",
-	Options = { "1", "2", "3", "4" },
-	Default = "3",
-	Callback = function(val)
-		winsRoomPresetIdx = tonumber(val) or 3
-	end,
-})
-
-ContextPresetSec:AddDropdown({
-	Name = "Return Preset (On Exit)",
-	Options = { "Previous", "1", "2", "3", "4" },
-	Default = "Previous",
-	Callback = function(val)
-		returnPresetMode = val
 	end,
 })
 
@@ -1694,6 +1656,59 @@ PresetActionsSec:AddButton({
 			isUpdatingPreset = false
 			Window:Notify({ Title = "Smart Presets", Text = "Все пресеты обновлены и сохранены!", Type = "success" })
 		end)
+	end,
+})
+
+local ContextPresetSec = PresetsRight:CreateSection({ Name = "Context Auto-Switch", Icon = "repeat", Collapsible = true })
+
+ContextPresetSec:AddToggle({
+	Name = "Auto Preset on Training Pad",
+	Description = "На тренажёрке ставит пресет на Power, при выходе возвращает",
+	Default = false,
+	Callback = function(state)
+		autoPresetOnTraining = state
+		if not state and currentContextMode == "training" then
+			currentContextMode = "none"
+		end
+	end,
+})
+
+ContextPresetSec:AddToggle({
+	Name = "Auto Preset in Wins Room",
+	Description = "В зоне побед между стадиями ставит пресет на Wins, при выходе возвращает",
+	Default = false,
+	Callback = function(state)
+		autoPresetOnWinsRoom = state
+		if not state and currentContextMode == "wins" then
+			currentContextMode = "none"
+		end
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Training (Power) Preset",
+	Options = { "1", "2", "3", "4" },
+	Default = "1",
+	Callback = function(val)
+		trainingPresetIdx = tonumber(val) or 1
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Wins Room Preset",
+	Options = { "1", "2", "3", "4" },
+	Default = "3",
+	Callback = function(val)
+		winsRoomPresetIdx = tonumber(val) or 3
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Return Preset (On Exit)",
+	Options = { "Previous", "1", "2", "3", "4" },
+	Default = "Previous",
+	Callback = function(val)
+		returnPresetMode = val
 	end,
 })
 
@@ -1839,229 +1854,206 @@ table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("relics"):C
 table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("elites"):Connect(onElitesChanged))
 
 -- ===================================================================== --
---                            TAB: AUTO FARM                             --
+--                       TAB 4: EXPLOITS & MISC                          --
 -- ===================================================================== --
-local FarmLeft = FarmTab:Column("left")
-local FarmRight = FarmTab:Column("right")
+local MiscLeft = MiscTab:Column("left")
+local MiscRight = MiscTab:Column("right")
 
-local ClickSec = FarmLeft:CreateSection({ Name = "Auto Click & Rebirth", Icon = "mouse-pointer-click", Collapsible = true })
+local GhostSec = MiscLeft:CreateSection({ Name = "Ghost (Underground) & Movement", Icon = "eye-off", Collapsible = true })
 
-ClickSec:AddToggle({
-	Name = "Auto Click (Server Remote)",
-	Description = "Отправляет реальные клики на сервер (сила растёт без анимации)",
+GhostSec:AddToggle({
+	Name = "Ghost Mode (Underground)",
+	Description = "Прячет твоё тело под землю от других игроков",
 	Default = false,
 	Callback = function(state)
-		autoClickRemote = state
+		setGhostMode(state)
 		Window:Notify({
-			Title = "Auto Click",
-			Text = state and "Автокликер включён!" or "Автокликер выключен",
+			Title = "Ghost Mode",
+			Text = state and "Персонаж скрыт под землёй!" or "Ghost выключен",
 			Type = state and "success" or "info",
 		})
 	end,
 })
 
-ClickSec:AddSlider({
-	Name = "Click Interval",
-	Min = 125,
-	Max = 500,
-	Default = 130,
-	Suffix = " ms",
+GhostSec:AddSlider({
+	Name = "Ghost Underground Depth",
+	Min = 5,
+	Max = 25,
+	Default = 10,
+	Suffix = " st",
 	Callback = function(val)
-		clickIntervalMs = tonumber(val) or 130
+		ghostDepth = tonumber(val) or 10
 	end,
 })
 
-ClickSec:AddToggle({
-	Name = "Auto Rebirth (Server Remote)",
-	Description = "Автоматически вызывает перерождение",
+GhostSec:AddToggle({
+	Name = "Custom WalkSpeed",
 	Default = false,
 	Callback = function(state)
-		autoRebirthRemote = state
+		customSpeedEnabled = state
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not state and hum then
+			hum.WalkSpeed = 16
+		end
 	end,
 })
 
-local function teleportToBestTrainingPad(onlyIfAlreadyTraining: boolean): boolean
-	local hrp = getHRP()
-	if not hrp then
-		return false
-	end
+GhostSec:AddSlider({
+	Name = "WalkSpeed",
+	Min = 16,
+	Max = 150,
+	Default = 45,
+	Suffix = " ws",
+	Callback = function(val)
+		customSpeedValue = tonumber(val) or 45
+	end,
+})
 
-	local currentPen = tonumber(LocalPlayer:GetAttribute("training_pen")) or 0
-	if onlyIfAlreadyTraining and currentPen <= 0 then
-		return false
-	end
-
-	local unlockedSet: { [number]: boolean } = {}
-	for _, s in ipairs(splitAttrList("training_unlocked")) do
-		local n = tonumber(s)
-		if n then
-			unlockedSet[n] = true
-		end
-	end
-
-	local pensCfg = SharedConfig and SharedConfig.training and SharedConfig.training.pens
-	if type(pensCfg) ~= "table" then
-		return false
-	end
-
-	local curMult = (pensCfg[currentPen] and tonumber(pensCfg[currentPen].multiplier)) or 0
-	local currentWorld = (StageLayout and tonumber(StageLayout.WORLD)) or 1
-	local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or currentWorld
-
-	-- Проверяем, не открылась ли более мощная качалка в другом мире
-	if travelWorldForTraining and Network and Network.travel_world and Network.travel_world.fire then
-		local bestGlobalWorld = currentWorld
-		local bestGlobalMult = curMult
-		for penId, _ in pairs(unlockedSet) do
-			local cfg = pensCfg[penId]
-			if cfg and (tonumber(cfg.multiplier) or 0) > bestGlobalMult then
-				local w = tonumber(cfg.world) or currentWorld
-				if w <= worldOpen then
-					bestGlobalMult = tonumber(cfg.multiplier) or 0
-					bestGlobalWorld = w
-				end
-			end
-		end
-		if bestGlobalWorld > currentWorld then
-			pcall(Network.travel_world.fire, bestGlobalWorld)
-			return true
-		end
-	end
-
-	-- Ищем лучшую разблокированную качалку в текущем мире
-	local tgFolder = workspace:FindFirstChild("TrainingGrounds", true)
-	if not tgFolder then
-		return false
-	end
-
-	local bestPenId: number? = nil
-	local bestMult = curMult
-	local bestZone: BasePart? = nil
-
-	for _, station in ipairs(tgFolder:GetChildren()) do
-		local penId = tonumber(station:GetAttribute("pen"))
-		if penId and unlockedSet[penId] then
-			local cfg = pensCfg[penId]
-			local mult = (cfg and tonumber(cfg.multiplier)) or 0
-			local zone = station:FindFirstChild("Zone")
-			if zone and zone:IsA("BasePart") and mult > bestMult then
-				bestMult = mult
-				bestPenId = penId
-				bestZone = zone
-			end
-		end
-	end
-
-	if bestPenId and bestZone and bestPenId ~= currentPen then
-		hrp.CFrame = CFrame.new(bestZone.Position + Vector3.new(0, 3, 0))
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		local cfg = pensCfg[bestPenId]
-		local padName = (cfg and cfg.name) or ("Station " .. tostring(bestPenId))
-		Window:Notify({
-			Title = "Training Upgrade",
-			Text = string.format("ТП на %s (x%s Power)", tostring(padName), tostring(bestMult)),
-			Type = "success",
-		})
-		return true
-	end
-
-	return false
-end
-
-ClickSec:AddToggle({
-	Name = "Auto TP to Better Training Pad",
-	Description = "Если открылась новая качалка после ребирта — тепает на неё",
+GhostSec:AddToggle({
+	Name = "Infinite Jump",
 	Default = false,
 	Callback = function(state)
-		autoTPBetterTraining = state
+		infiniteJumpEnabled = state
+	end,
+})
+
+GhostSec:AddToggle({
+	Name = "Noclip",
+	Default = false,
+	Callback = function(state)
+		noclipEnabled = state
+	end,
+})
+
+local UnlocksSec = MiscRight:CreateSection({ Name = "Client Unlocks (Attributes)", Icon = "key", Collapsible = true })
+
+UnlocksSec:AddToggle({
+	Name = "Unlock OP Auto Clicker",
+	Description = "Ставит auto_clicker_op_owned = true",
+	Default = false,
+	Callback = function(state)
 		if state then
-			task.spawn(teleportToBestTrainingPad, true)
+			setAndProtectAttr("auto_clicker_op_owned", true, true)
+			Window:Notify({ Title = "Attributes", Text = "OP Auto Clicker разблокирован", Type = "success" })
+		else
+			removeProtectedAttr("auto_clicker_op_owned")
+			LocalPlayer:SetAttribute("auto_clicker_op_owned", false)
 		end
 	end,
 })
 
-ClickSec:AddToggle({
-	Name = "Travel World for Better Training",
-	Description = "Переходить в новый мир, если лучшая качалка там",
+UnlocksSec:AddDropdown({
+	Name = "Auto Clicker Mode",
+	Options = { "op", "free", "off" },
+	Default = tostring(LocalPlayer:GetAttribute("auto_clicker") or "off"),
+	Callback = function(val)
+		setAndProtectAttr("auto_clicker", val, true)
+		if Network and Network.set_auto_clicker and Network.set_auto_clicker.fire then
+			pcall(Network.set_auto_clicker.fire, val)
+		end
+		Window:Notify({ Title = "Auto Clicker", Text = "Режим: " .. tostring(val), Type = "info" })
+	end,
+})
+
+UnlocksSec:AddToggle({
+	Name = "Unlock Auto Rebirth",
+	Description = "Ставит auto_rebirth_owned = true",
 	Default = false,
 	Callback = function(state)
-		travelWorldForTraining = state
-	end,
-})
-
-ClickSec:AddButton({
-	Name = "TP to Best Training Pad Now",
-	Icon = "zap",
-	Callback = function()
-		local moved = teleportToBestTrainingPad(false)
-		if not moved then
-			Window:Notify({ Title = "Training", Text = "Ты уже на лучшей доступной качалке!", Type = "info" })
+		if state then
+			setAndProtectAttr("auto_rebirth_owned", true, true)
+			Window:Notify({ Title = "Attributes", Text = "Auto Rebirth разблокирован", Type = "success" })
+		else
+			removeProtectedAttr("auto_rebirth_owned")
+			LocalPlayer:SetAttribute("auto_rebirth_owned", false)
 		end
 	end,
 })
 
-local function onTrainingUnlockedChanged()
-	if not running or not autoTPBetterTraining then
-		return
-	end
-	task.defer(function()
-		task.wait(0.35)
-		if running and autoTPBetterTraining then
-			teleportToBestTrainingPad(true)
-		end
-	end)
-end
-
-table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("training_unlocked"):Connect(onTrainingUnlockedChanged))
-table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("rebirths"):Connect(onTrainingUnlockedChanged))
-
-local RewardsSec = FarmRight:CreateSection({ Name = "Gifts, Daily & Quests", Icon = "gift", Collapsible = true })
-
-local function claimAllGifts()
-	if not (Network and Network.claim_gift and Network.claim_gift.fire) then
-		return
-	end
-	for _, tier in ipairs({ "small", "medium", "large" }) do
-		pcall(Network.claim_gift.fire, tier)
-	end
-end
-
-RewardsSec:AddToggle({
-	Name = "Auto Claim Gifts",
-	Description = "Собирает 5m / 15m / 60m подарки по готовности",
+UnlocksSec:AddToggle({
+	Name = "Enable Auto Rebirth (Attr)",
+	Description = "Ставит auto_rebirth = true",
 	Default = false,
 	Callback = function(state)
-		autoClaimGifts = state
+		if state then
+			setAndProtectAttr("auto_rebirth", true, true)
+		else
+			removeProtectedAttr("auto_rebirth")
+			LocalPlayer:SetAttribute("auto_rebirth", false)
+		end
 	end,
 })
 
-RewardsSec:AddButton({
-	Name = "Claim All Gifts Now",
-	Icon = "gift",
+UnlocksSec:AddToggle({
+	Name = "Protect Attributes from Reset",
+	Description = "Возвращает значения при сбросе игрой",
+	Default = true,
+	Callback = function(state)
+		protectAttributes = state
+	end,
+})
+
+UnlocksSec:AddButton({
+	Name = "Unlock All Client Passes",
+	Icon = "sparkles",
 	Primary = true,
 	Callback = function()
-		claimAllGifts()
-		Window:Notify({ Title = "Gifts", Text = "Запрос на сбор подарков отправлен", Type = "info" })
+		setAndProtectAttr("auto_clicker_op_owned", true, true)
+		setAndProtectAttr("auto_clicker", "op", true)
+		setAndProtectAttr("auto_rebirth_owned", true, true)
+		Window:Notify({ Title = "Moro Elite", Text = "Все клиентские пассы активированы!", Type = "success" })
 	end,
 })
 
-RewardsSec:AddToggle({
-	Name = "Auto Claim Daily Reward",
-	Default = false,
+local EditorSec = MiscRight:CreateSection({ Name = "Custom Attribute Editor", Icon = "wrench", Collapsible = true })
+local customAttrName = ""
+local customAttrVal = ""
+local protectCustom = true
+
+EditorSec:AddTextbox({
+	Name = "Attribute Name",
+	Placeholder = "например: auto_clicker_op_owned",
+	Callback = function(val)
+		customAttrName = val
+	end,
+})
+
+EditorSec:AddTextbox({
+	Name = "Attribute Value",
+	Placeholder = "true / false / число / строка",
+	Callback = function(val)
+		customAttrVal = val
+	end,
+})
+
+EditorSec:AddToggle({
+	Name = "Lock Custom Attribute",
+	Default = true,
 	Callback = function(state)
-		autoClaimDaily = state
+		protectCustom = state
 	end,
 })
 
-RewardsSec:AddToggle({
-	Name = "Auto Claim Quests (Daily & Weekly)",
-	Description = "Автоматически забирает выполненные квесты",
-	Default = false,
-	Callback = function(state)
-		autoClaimQuests = state
+EditorSec:AddButton({
+	Name = "Apply Attribute",
+	Icon = "check",
+	Primary = true,
+	Callback = function()
+		local name = customAttrName:match("^%s*(.-)%s*$") or ""
+		if name == "" then
+			Window:Notify({ Title = "Ошибка", Text = "Введи имя атрибута", Type = "warning" })
+			return
+		end
+		local parsed = parseAttrValue(customAttrVal)
+		setAndProtectAttr(name, parsed, protectCustom)
+		Window:Notify({
+			Title = "Attribute Set",
+			Text = string.format("%s = %s", name, tostring(parsed)),
+			Type = "success",
+		})
 	end,
 })
-
 -- ===================================================================== --
 --                           BACKGROUND LOOPS                            --
 -- ===================================================================== --
