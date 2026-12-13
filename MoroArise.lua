@@ -104,7 +104,7 @@ local bossAttackUnsub: any = nil
 local mobAttackUnsub: any = nil
 
 local autoClickRemote = false
-local clickIntervalMs = 125
+local clickIntervalMs = 130
 local autoRebirthRemote = false
 local autoClaimGifts = false
 local autoClaimDaily = false
@@ -1566,21 +1566,26 @@ local ClickSec = FarmLeft:CreateSection({ Name = "Auto Click & Rebirth", Icon = 
 
 ClickSec:AddToggle({
 	Name = "Auto Click (Server Remote)",
-	Description = "Отправляет реальные клики на сервер",
+	Description = "Отправляет реальные клики на сервер (сила растёт без анимации)",
 	Default = false,
 	Callback = function(state)
 		autoClickRemote = state
+		Window:Notify({
+			Title = "Auto Click",
+			Text = state and "Автокликер включён!" or "Автокликер выключен",
+			Type = state and "success" or "info",
+		})
 	end,
 })
 
 ClickSec:AddSlider({
 	Name = "Click Interval",
-	Min = 50,
+	Min = 125,
 	Max = 500,
-	Default = 125,
+	Default = 130,
 	Suffix = " ms",
 	Callback = function(val)
-		clickIntervalMs = tonumber(val) or 125
+		clickIntervalMs = tonumber(val) or 130
 	end,
 })
 
@@ -1887,7 +1892,7 @@ task.spawn(function()
 	while running do
 		if autoClickRemote and Network and Network.click and Network.click.fire then
 			pcall(Network.click.fire)
-			task.wait(math.max(0.05, clickIntervalMs / 1000))
+			task.wait(math.max(0.125, clickIntervalMs / 1000))
 		else
 			task.wait(0.2)
 		end
