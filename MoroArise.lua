@@ -118,12 +118,14 @@ local onlyTargetElites = true
 
 local autoDodge = false
 local autoDodgeMelee = true
+local autoDodgeLavaSafe = true
 local returnAfterDodge = true
 local dodgeMargin = 6
 local triedAriseIds: { [number]: number } = {}
 
 local activeDodges = 0
 local preDodgeCF: CFrame? = nil
+local activeSafeZone: { pos: Vector3, radius: number, untilTime: number }? = nil
 
 -- Настройки Smart Presets & Gear
 local autoUpdatePreset = false
@@ -531,13 +533,44 @@ if Network and Network.boss_attack and Network.boss_attack.on then
 			return
 		end
 
+		local kindStr = tostring(kind)
+
+		-- Безопасная зона (например, forge_safe при лаве на полу)
+		if kindStr == "forge_safe" or kindStr:find("safe") then
+			if not autoDodgeLavaSafe then
+				return
+			end
+			task.spawn(function()
+				local hrp = getHRP()
+				if not hrp then
+					return
+				end
+				activeSafeZone = {
+					pos = p2,
+					radius = math.max(size, 2),
+					untilTime = os.clock() + duration + 0.2,
+				}
+				local safeTarget = Vector3.new(p2.X, hrp.Position.Y, p2.Z)
+				performDodge(safeTarget, duration + 0.15)
+				if activeSafeZone and os.clock() >= activeSafeZone.untilTime then
+					activeSafeZone = nil
+				end
+			end)
+			return
+		end
+
+		-- Если мы уже стоим в активной сейф-зоне от лавы, не выходим из неё
+		if activeSafeZone and os.clock() < activeSafeZone.untilTime then
+			return
+		end
+
 		task.spawn(function()
 			local hrp = getHRP()
 			if not hrp then
 				return
 			end
 
-			local safePos = computeDodgePosition(hrp.Position, tostring(kind), p1, p2, size)
+			local safePos = computeDodgePosition(hrp.Position, kindStr, p1, p2, size)
 			if safePos then
 				performDodge(safePos, duration + 0.12)
 			end
@@ -1001,11 +1034,20 @@ DodgeSec:AddToggle({
 })
 
 DodgeSec:AddToggle({
-	Name = "Also Dodge Melee Swings",
-	Description = "Уклоняется от обычных ударов мобов вблизи",
+	Name = "Keep Distance from Mobs (Melee)",
+	Description = "Постоянно держит персонажа в стороне от мобов",
 	Default = true,
 	Callback = function(state)
 		autoDodgeMelee = state
+	end,
+})
+
+DodgeSec:AddToggle({
+	Name = "Auto TP to Safe Zone (Lava)",
+	Description = "При лаве на полу телепортирует в безопасную зону",
+	Default = true,
+	Callback = function(state)
+		autoDodgeLavaSafe = state
 	end,
 })
 
@@ -1831,7 +1873,59 @@ task.spawn(function()
 	end
 end)
 
--- Auto Progress Stages
+-- Continuous Melee Keep-Away (держит персонажа в стороне от мобов)
+task.spawn(function()
+	while running do
+		local keepAway = (autoDodge and autoDodgeMelee) or autoProgress
+		if keepAway and MobRenderer and MobRenderer.all and (not activeSafeZone or os.clock() >= activeSafeZone.untilTime) then
+			local hrp = getHRP()
+			if hrp then
+				local ok, mobs = pcall(MobRenderer.all)
+				if ok and type(mobs) == "table" then
+					local hrpXZ = flatVec(hrp.Position)
+					local threatPos: Vector3? = nil
+					local threatSafeDist = 0
+					local closestDist = math.huge
+
+					for _, mob in pairs(mobs) do
+						local state = mob.state
+						if state and state:GetAttribute("alive") ~= false and state:GetAttribute("raise") == nil then
+							local mPos: Vector3? = mob.position
+							if mob.model and mob.model.root then
+								mPos = mob.model.root.Position
+							end
+							if typeof(mPos) == "Vector3" then
+								local mobXZ = flatVec(mPos)
+								local dist = (hrpXZ - mobXZ).Magnitude
+								local mobRad = (mob.kind and tonumber(mob.kind.radius)) or 2
+								local safeDist = mobRad + 4 + dodgeMargin
+								if dist < safeDist and dist < closestDist then
+									closestDist = dist
+									threatPos = mobXZ
+									threatSafeDist = safeDist
+								end
+							end
+						end
+					end
+
+					if threatPos then
+						local delta = hrpXZ - threatPos
+						local dir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
+						local targetXZ = threatPos + dir * (threatSafeDist + 3)
+						local clampedX = math.clamp(targetXZ.X, -28, 28)
+						hrp.CFrame = CFrame.new(clampedX, hrp.Position.Y, targetXZ.Z) * hrp.CFrame.Rotation
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+				end
+			end
+			task.wait(0.1)
+		else
+			task.wait(0.3)
+		end
+	end
+end)
+
+-- Auto Progress Stages (заходит на арену -> бьёт мобов издалека и доджит -> забирает победы в конце)
 task.spawn(function()
 	while running do
 		if autoProgress and StageLayout and SharedConfig and SharedConfig.worlds then
@@ -1855,46 +1949,40 @@ task.spawn(function()
 					local stageCleared = tonumber(LocalPlayer:GetAttribute("stage_cleared")) or 0
 					local curArena = StageLayout.arena_at and StageLayout.arena_at(hrp.Position)
 
-					-- Проверяем есть ли живые мобы на текущей стадии
-					local hasAliveMobs = false
-					local targetMobPos: Vector3? = nil
-					if MobRenderer and MobRenderer.all then
-						local ok, mobs = pcall(MobRenderer.all)
-						if ok and type(mobs) == "table" then
-							for _, mob in pairs(mobs) do
-								local state = mob.state
-								if state and state:GetAttribute("alive") ~= false and state:GetAttribute("raise") == nil then
-									hasAliveMobs = true
-									if mob.model and mob.model.root then
-										targetMobPos = mob.model.root.Position
-									elseif typeof(mob.position) == "Vector3" then
-										targetMobPos = mob.position
-									end
-									break
-								end
-							end
-						end
-					end
-
 					if stageCleared >= targetStage and StageLayout.wins_room_center then
+						-- Все мобы стадии убиты: заходим в комнату побед забрать победы и открыть следующую
 						local winsPos = StageLayout.wins_room_center(targetStage)
-						if typeof(winsPos) == "Vector3" and (flatVec(hrp.Position) - flatVec(winsPos)).Magnitude > 10 then
+						if typeof(winsPos) == "Vector3" and (flatVec(hrp.Position) - flatVec(winsPos)).Magnitude > 6 then
 							hrp.CFrame = CFrame.new(winsPos.X, hrp.Position.Y, winsPos.Z)
 							hrp.AssemblyLinearVelocity = Vector3.zero
 						end
 					elseif curArena ~= targetStage and StageLayout.top_z and StageLayout.locked_z then
-						local midZ = (StageLayout.top_z(targetStage) + StageLayout.locked_z(targetStage)) / 2
-						hrp.CFrame = CFrame.new(0, hrp.Position.Y, midZ)
+						-- Заходим в комнату стадии (безопасно у входа, не в толпе мобов)
+						local topZ = StageLayout.top_z(targetStage)
+						local lockZ = StageLayout.locked_z(targetStage)
+						local entryZ = topZ - math.min(12, math.abs(topZ - lockZ) * 0.25)
+						hrp.CFrame = CFrame.new(0, hrp.Position.Y, entryZ)
 						hrp.AssemblyLinearVelocity = Vector3.zero
-					elseif hasAliveMobs and targetMobPos and (targetMobPos - hrp.Position).Magnitude > 14 then
-						hrp.CFrame = CFrame.new(targetMobPos + Vector3.new(0, 2, 4))
-						hrp.AssemblyLinearVelocity = Vector3.zero
+					elseif MobRenderer and MobRenderer.all and Network and Network.strike and Network.strike.fire then
+						-- Бьём живых мобов стадии дистанционно, оставаясь в стороне
+						local ok, mobs = pcall(MobRenderer.all)
+						if ok and type(mobs) == "table" then
+							for _, mob in pairs(mobs) do
+								if not running or not autoProgress then
+									break
+								end
+								local state = mob.state
+								if state and state:GetAttribute("alive") ~= false and state:GetAttribute("raise") == nil and mob.id then
+									pcall(Network.strike.fire, mob.id)
+								end
+							end
+						end
 					end
 				end
 			end
-			task.wait(0.6)
+			task.wait(math.max(0.05, 0.52 - strikeSpeedLevel * 0.05))
 		else
-			task.wait(0.6)
+			task.wait(0.5)
 		end
 	end
 end)
