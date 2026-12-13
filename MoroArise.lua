@@ -129,6 +129,15 @@ local activeDodges = 0
 local preDodgeCF: CFrame? = nil
 local activeSafeZone: { pos: Vector3, radius: number, untilTime: number }? = nil
 
+type HazardEntry = {
+	isLine: boolean,
+	p1: Vector3,
+	p2: Vector3,
+	radius: number,
+	expiresAt: number,
+}
+local activeHazards: { HazardEntry } = {}
+
 -- Настройки Smart Presets & Gear
 local autoUpdatePreset = false
 local includeRelicsInAutoPreset = true
@@ -429,73 +438,171 @@ end
 -- ===================================================================== --
 --                       UNIVERSAL AUTO DODGE LOGIC                      --
 -- ===================================================================== --
-local CIRCLE_KINDS: { [string]: boolean } = {
-	slam = true,
-	rush_slam = true,
-	rime_burst = true,
-	echo_circle = true,
-	leap = true,
-	ring = true,
-	circle = true,
-	spot = true,
-	pool = true,
-	puddle = true,
-	meteor = true,
-	nova = true,
-	stomp = true,
+local LINE_KINDS: { [string]: boolean } = {
+	line = true,
+	fan = true,
+	cone = true,
+	door = true,
+	echo_lane = true,
+	script_line = true,
+	silhouette = true,
+	hammer_line = true,
+	wyrm_lane = true,
+	obsidian_row = true,
+	aurelith_line = true,
+	nereth_sweep = true,
+	moon_lane = true,
+	harpoon = true,
+	pale_fire = true,
 }
 
 local function flatVec(v: Vector3): Vector3
 	return Vector3.new(v.X, 0, v.Z)
 end
 
-local function computeDodgePosition(hrpPos: Vector3, kind: string, p1: Vector3, p2: Vector3, size: number): Vector3?
+local function isLineKind(kind: string): boolean
+	if LINE_KINDS[kind] then
+		return true
+	end
+	if kind:find("line") or kind:find("lane") or kind:find("sweep") or kind:find("row") or kind:find("fan") then
+		return true
+	end
+	return false
+end
+
+local function pruneExpiredHazards()
+	local now = os.clock()
+	for i = #activeHazards, 1, -1 do
+		if activeHazards[i].expiresAt <= now then
+			table.remove(activeHazards, i)
+		end
+	end
+end
+
+local function isInsideColossusArena(posXZ: Vector3): boolean
+	if not (StageLayout and StageLayout.COLOSSUS and SharedConfig and SharedConfig.rift and SharedConfig.colossus) then
+		return true
+	end
+	local center = flatVec(SharedConfig.rift.center)
+	local maxR = (tonumber(SharedConfig.colossus.arena_radius) or 84) - 6
+	return (posXZ - center).Magnitude <= maxR
+end
+
+local function getHotPlates(): { { pos: Vector3, halfX: number, halfZ: number } }
+	local plates: { { pos: Vector3, halfX: number, halfZ: number } } = {}
+	local ce = workspace:FindFirstChild("ColossusEffects")
+	if not ce then
+		return plates
+	end
+	for _, c in ipairs(ce:GetChildren()) do
+		if c:IsA("BasePart") and c.Size.X >= 8 and math.abs(c.Size.Y - 0.3) < 0.08 then
+			table.insert(plates, {
+				pos = flatVec(c.Position),
+				halfX = c.Size.X * 0.5 + 2.2,
+				halfZ = c.Size.Z * 0.5 + 2.2,
+			})
+		end
+	end
+	return plates
+end
+
+local function isPointUnsafe(posXZ: Vector3, margin: number, platesCache: { { pos: Vector3, halfX: number, halfZ: number } }?): boolean
+	if not isInsideColossusArena(posXZ) then
+		return true
+	end
+
+	-- 1. Проверяем шахматные плиты в ColossusEffects
+	local plates = platesCache or getHotPlates()
+	for _, pl in ipairs(plates) do
+		if math.abs(posXZ.X - pl.pos.X) <= pl.halfX and math.abs(posXZ.Z - pl.pos.Z) <= pl.halfZ then
+			return true
+		end
+	end
+
+	-- 2. Проверяем все активные круги и полосы
+	for _, h in ipairs(activeHazards) do
+		local safeR = h.radius + margin
+		if not h.isLine then
+			if (posXZ - h.p2).Magnitude <= safeR then
+				return true
+			end
+		else
+			local seg = h.p2 - h.p1
+			local lenSq = seg:Dot(seg)
+			if lenSq > 0.01 then
+				local t = math.clamp((posXZ - h.p1):Dot(seg) / lenSq, 0, 1)
+				local closest = h.p1 + seg * t
+				if (posXZ - closest).Magnitude <= safeR then
+					return true
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+local function findBestSafeSpot(hrpPos: Vector3): Vector3?
+	pruneExpiredHazards()
+	local plates = getHotPlates()
 	local hrpXZ = flatVec(hrpPos)
-	local p1XZ = flatVec(p1)
-	local p2XZ = flatVec(p2)
-	local radius = math.max(size, 2)
-	if kind == "fan" or kind == "cone" then
-		radius = radius * 1.35
-	end
-	local safeRadius = radius + dodgeMargin
 
-	local isCircle = CIRCLE_KINDS[kind]
-		or p1XZ.Magnitude < 0.1
-		or (p2XZ - p1XZ).Magnitude < 1
-
-	if isCircle then
-		local delta = hrpXZ - p2XZ
-		local dist = delta.Magnitude
-		if dist <= safeRadius then
-			local dir = if dist > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
-			local targetXZ = p2XZ + dir * (safeRadius + 3)
-			return Vector3.new(targetXZ.X, hrpPos.Y, targetXZ.Z)
-		end
+	if not isPointUnsafe(hrpXZ, dodgeMargin, plates) then
 		return nil
 	end
 
-	local seg = p2XZ - p1XZ
-	local segLenSq = seg:Dot(seg)
-	if segLenSq < 0.01 then
-		return nil
+	local bestPos: Vector3? = nil
+	local bestDist = math.huge
+	local radii = { 7, 12, 18, 24, 32, 42, 54, 68 }
+	local angleSteps = 16
+
+	for _, r in ipairs(radii) do
+		for i = 0, angleSteps - 1 do
+			local ang = (i / angleSteps) * math.pi * 2
+			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+			if not isPointUnsafe(candXZ, dodgeMargin, plates) then
+				local d = (candXZ - hrpXZ).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestPos = Vector3.new(candXZ.X, hrpPos.Y, candXZ.Z)
+				end
+			end
+		end
+		if bestPos then
+			return bestPos
+		end
 	end
 
-	local t = math.clamp((hrpXZ - p1XZ):Dot(seg) / segLenSq, 0, 1)
-	local closest = p1XZ + seg * t
-	local offset = hrpXZ - closest
-	local dist = offset.Magnitude
-
-	if dist <= safeRadius then
-		local segDir = seg.Unit
-		local perp = Vector3.new(-segDir.Z, 0, segDir.X)
-		if offset:Dot(perp) < 0 then
-			perp = -perp
+	-- Запасной поиск с меньшим отступом, если вся зона плотно заставлена
+	for _, r in ipairs(radii) do
+		for i = 0, angleSteps - 1 do
+			local ang = (i / angleSteps) * math.pi * 2
+			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+			if not isPointUnsafe(candXZ, 1.5, plates) then
+				return Vector3.new(candXZ.X, hrpPos.Y, candXZ.Z)
+			end
 		end
-		local targetXZ = closest + perp * (safeRadius + 3)
-		return Vector3.new(targetXZ.X, hrpPos.Y, targetXZ.Z)
 	end
 
 	return nil
+end
+
+local function performImmediateMultiDodge()
+	local hrp = getHRP()
+	if not hrp then
+		return
+	end
+	if activeSafeZone and os.clock() < activeSafeZone.untilTime then
+		return
+	end
+	local safePos = findBestSafeSpot(hrp.Position)
+	if safePos then
+		if activeDodges == 0 and not preDodgeCF then
+			preDodgeCF = hrp.CFrame
+		end
+		hrp.CFrame = CFrame.new(safePos) * hrp.CFrame.Rotation
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end
 end
 
 local function performDodge(safePos: Vector3, holdSeconds: number)
@@ -504,7 +611,7 @@ local function performDodge(safePos: Vector3, holdSeconds: number)
 		return
 	end
 
-	if activeDodges == 0 then
+	if activeDodges == 0 and not preDodgeCF then
 		preDodgeCF = hrp.CFrame
 	end
 	activeDodges += 1
@@ -514,14 +621,6 @@ local function performDodge(safePos: Vector3, holdSeconds: number)
 
 	task.wait(holdSeconds)
 	activeDodges = math.max(0, activeDodges - 1)
-
-	if activeDodges == 0 and returnAfterDodge and preDodgeCF and running and hrp.Parent then
-		hrp.CFrame = preDodgeCF
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		preDodgeCF = nil
-	elseif activeDodges == 0 then
-		preDodgeCF = nil
-	end
 end
 
 if Network and Network.boss_attack and Network.boss_attack.on then
@@ -562,24 +661,69 @@ if Network and Network.boss_attack and Network.boss_attack.on then
 			return
 		end
 
+		-- Регистрируем угрозу в общий список (кроме pyrrhox_plates, их читаем напрямую из ColossusEffects)
+		if not kindStr:find("plate") then
+			local radius = math.max(size, 2)
+			if kindStr == "fan" or kindStr == "cone" then
+				radius = radius * 1.35
+			end
+			table.insert(activeHazards, {
+				isLine = isLineKind(kindStr),
+				p1 = flatVec(p1),
+				p2 = flatVec(p2),
+				radius = radius,
+				expiresAt = os.clock() + duration + 0.15,
+			})
+		end
+
 		-- Если мы уже стоим в активной сейф-зоне от лавы, не выходим из неё
 		if activeSafeZone and os.clock() < activeSafeZone.untilTime then
 			return
 		end
 
 		task.spawn(function()
-			local hrp = getHRP()
-			if not hrp then
-				return
+			if kindStr:find("plate") then
+				RunService.Heartbeat:Wait()
 			end
-
-			local safePos = computeDodgePosition(hrp.Position, kindStr, p1, p2, size)
-			if safePos then
-				performDodge(safePos, duration + 0.12)
-			end
+			performImmediateMultiDodge()
 		end)
 	end)
 end
+
+-- Непрерывный цикл проверки всех активных угроз и шахматных плит
+task.spawn(function()
+	while running do
+		if autoDodge or autoColossusFarm then
+			pruneExpiredHazards()
+			local hrp = getHRP()
+			if hrp then
+				if activeSafeZone and os.clock() < activeSafeZone.untilTime then
+					local safeXZ = flatVec(activeSafeZone.pos)
+					if (flatVec(hrp.Position) - safeXZ).Magnitude > math.max(activeSafeZone.radius - 1, 2) then
+						hrp.CFrame = CFrame.new(safeXZ.X, hrp.Position.Y, safeXZ.Z) * hrp.CFrame.Rotation
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+				else
+					local plates = getHotPlates()
+					if #activeHazards > 0 or #plates > 0 then
+						performImmediateMultiDodge()
+					elseif activeDodges == 0 and preDodgeCF then
+						if returnAfterDodge and running and hrp.Parent and not isPointUnsafe(flatVec(preDodgeCF.Position), dodgeMargin, plates) then
+							hrp.CFrame = preDodgeCF
+							hrp.AssemblyLinearVelocity = Vector3.zero
+						end
+						preDodgeCF = nil
+					end
+				end
+			end
+			task.wait(0.04)
+		else
+			table.clear(activeHazards)
+			preDodgeCF = nil
+			task.wait(0.25)
+		end
+	end
+end)
 
 if Network and Network.mob_attack and Network.mob_attack.on then
 	mobAttackUnsub = Network.mob_attack.on(function(mobId: number)
@@ -2137,8 +2281,8 @@ task.spawn(function()
 								end
 								local state = mob.state
 								if state and state:GetAttribute("alive") ~= false and mob.id then
-									-- Держимся в close_reach (<= 18 студов) когда не уклоняемся
-									if activeDodges == 0 and not rockTarget then
+									-- Держимся в close_reach (<= 18 студов) только когда нет активных угроз и плит
+									if activeDodges == 0 and #activeHazards == 0 and #getHotPlates() == 0 and not rockTarget then
 										local mPos: Vector3? = mob.position
 										if mob.model and mob.model.root then
 											mPos = mob.model.root.Position
@@ -2148,8 +2292,10 @@ task.spawn(function()
 											if delta.Magnitude > 18 then
 												local dir = if delta.Magnitude > 0.1 then delta.Unit else Vector3.new(0, 0, -1)
 												local closeXZ = flatVec(mPos) + dir * 15
-												hrp.CFrame = CFrame.new(closeXZ.X, hrp.Position.Y, closeXZ.Z) * hrp.CFrame.Rotation
-												hrp.AssemblyLinearVelocity = Vector3.zero
+												if not isPointUnsafe(closeXZ, dodgeMargin) then
+													hrp.CFrame = CFrame.new(closeXZ.X, hrp.Position.Y, closeXZ.Z) * hrp.CFrame.Rotation
+													hrp.AssemblyLinearVelocity = Vector3.zero
+												end
 											end
 										end
 									end
