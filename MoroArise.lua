@@ -164,6 +164,7 @@ local strikeSpeedLevel = 7
 local autoJoinWorldBoss = false
 local lastWorldBossEndAt = 0
 local autoProgress = false
+local autoColossusFarm = false
 local isGhost = false
 local ghostDepth = 10
 local ghostConn: RBXScriptConnection? = nil
@@ -525,7 +526,7 @@ end
 
 if Network and Network.boss_attack and Network.boss_attack.on then
 	bossAttackUnsub = Network.boss_attack.on(function(_mobId: number, kind: string, p1: any, p2: any, size: any, duration: any)
-		if not running or not autoDodge then
+		if not running or (not autoDodge and not autoColossusFarm) then
 			return
 		end
 		if typeof(p1) ~= "Vector3" or typeof(p2) ~= "Vector3" or type(size) ~= "number" or type(duration) ~= "number" then
@@ -1191,6 +1192,34 @@ AutoClearSec:AddButton({
 		if Network and Network.travel_world and Network.travel_world.fire then
 			pcall(Network.travel_world.fire, worldOpen)
 			Window:Notify({ Title = "World Travel", Text = "Переход в мир #" .. worldOpen, Type = "success" })
+		end
+	end,
+})
+
+local ColossusSec = ProgLeft:CreateSection({ Name = "Shadow Colossus Auto Farm", Icon = "flame", Collapsible = true })
+
+ColossusSec:AddToggle({
+	Name = "Auto Shadow Colossus (Full AFK)",
+	Description = "Сам запускает бой, бьёт вблизи, доджит атаки и жмёт Заново",
+	Default = false,
+	Callback = function(state)
+		autoColossusFarm = state
+		Window:Notify({
+			Title = "Shadow Colossus",
+			Text = state and "Автофарм Колосса запущен!" or "Остановлен",
+			Type = state and "success" or "info",
+		})
+	end,
+})
+
+ColossusSec:AddButton({
+	Name = "Start / Retry Colossus Now",
+	Icon = "play",
+	Primary = true,
+	Callback = function()
+		if Network and Network.colossus_enter and Network.colossus_enter.fire then
+			pcall(Network.colossus_enter.fire)
+			Window:Notify({ Title = "Shadow Colossus", Text = "Запуск боя...", Type = "info" })
 		end
 	end,
 })
@@ -2058,6 +2087,84 @@ task.spawn(function()
 			task.wait(0.1)
 		else
 			task.wait(0.3)
+		end
+	end
+end)
+
+-- Auto Shadow Colossus (Full AFK)
+task.spawn(function()
+	while running do
+		if autoColossusFarm and StageLayout and StageLayout.COLOSSUS then
+			local inColossus = LocalPlayer:GetAttribute("colossus_in")
+			if inColossus == nil then
+				-- В лобби или на экране результатов: ждём немного и запускаем заново
+				task.wait(1.2)
+				if running and autoColossusFarm and LocalPlayer:GetAttribute("colossus_in") == nil then
+					if Network and Network.colossus_enter and Network.colossus_enter.fire then
+						pcall(Network.colossus_enter.fire)
+					end
+					task.wait(2.0)
+				end
+			else
+				local hrp = getHRP()
+				if hrp then
+					-- Проверка на камни (Gorrath gimmick: "GET ON A ROCK!")
+					local rockTarget: Vector3? = nil
+					local rawRocks = LocalPlayer:GetAttribute("colossus_rocks")
+					if type(rawRocks) == "string" and #rawRocks > 0 then
+						local nowSrv = workspace:GetServerTimeNow()
+						for entry in string.gmatch(rawRocks, "[^;]+") do
+							local rx, rz, _rr, rUntil = string.match(entry, "^([%-%d%.]+),([%-%d%.]+),(%d+),([%d%.]+)$")
+							local ux = tonumber(rx)
+							local uz = tonumber(rz)
+							local ut = tonumber(rUntil)
+							if ux and uz and ut and ut > nowSrv then
+								rockTarget = Vector3.new(ux, hrp.Position.Y, uz)
+								break
+							end
+						end
+					end
+
+					if rockTarget and (flatVec(hrp.Position) - flatVec(rockTarget)).Magnitude > 3 then
+						hrp.CFrame = CFrame.new(rockTarget.X, math.max(hrp.Position.Y, 6), rockTarget.Z)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					elseif MobRenderer and MobRenderer.all then
+						local ok, mobs = pcall(MobRenderer.all)
+						if ok and type(mobs) == "table" then
+							for _, mob in pairs(mobs) do
+								if not running or not autoColossusFarm then
+									break
+								end
+								local state = mob.state
+								if state and state:GetAttribute("alive") ~= false and mob.id then
+									-- Держимся в close_reach (<= 18 студов) когда не уклоняемся
+									if activeDodges == 0 and not rockTarget then
+										local mPos: Vector3? = mob.position
+										if mob.model and mob.model.root then
+											mPos = mob.model.root.Position
+										end
+										if typeof(mPos) == "Vector3" then
+											local delta = flatVec(hrp.Position) - flatVec(mPos)
+											if delta.Magnitude > 18 then
+												local dir = if delta.Magnitude > 0.1 then delta.Unit else Vector3.new(0, 0, -1)
+												local closeXZ = flatVec(mPos) + dir * 15
+												hrp.CFrame = CFrame.new(closeXZ.X, hrp.Position.Y, closeXZ.Z) * hrp.CFrame.Rotation
+												hrp.AssemblyLinearVelocity = Vector3.zero
+											end
+										end
+									end
+									if Network and Network.strike and Network.strike.fire then
+										pcall(Network.strike.fire, mob.id)
+									end
+								end
+							end
+						end
+					end
+				end
+				task.wait(math.max(0.05, 0.52 - strikeSpeedLevel * 0.05))
+			end
+		else
+			task.wait(0.5)
 		end
 	end
 end)
