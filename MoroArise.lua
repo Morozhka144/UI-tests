@@ -132,9 +132,19 @@ local presetStatMap: { [number]: string } = {
 	[1] = "power",
 	[2] = "damage",
 	[3] = "wins",
+	[4] = "best",
 }
 local activePresetIndex = 1
 local isUpdatingPreset = false
+
+-- Настройки контекстного авто-переключения пресетов
+local autoPresetOnTraining = false
+local autoPresetOnWinsRoom = false
+local trainingPresetIdx = 1
+local winsRoomPresetIdx = 3
+local returnPresetMode = "Previous"
+local savedBeforeContextPreset: number? = nil
+local currentContextMode: string = "none"
 
 local selectedDeleteRarities: { [string]: boolean } = {}
 local protectPresetAndEquipped = true
@@ -522,14 +532,6 @@ if Network and Network.boss_attack and Network.boss_attack.on then
 		end
 
 		task.spawn(function()
-			local waitBeforeHit = math.max(0, duration - 0.2)
-			if waitBeforeHit > 0 then
-				task.wait(waitBeforeHit)
-			end
-			if not running or not autoDodge then
-				return
-			end
-
 			local hrp = getHRP()
 			if not hrp then
 				return
@@ -537,7 +539,7 @@ if Network and Network.boss_attack and Network.boss_attack.on then
 
 			local safePos = computeDodgePosition(hrp.Position, tostring(kind), p1, p2, size)
 			if safePos then
-				performDodge(safePos, 0.28)
+				performDodge(safePos, duration + 0.12)
 			end
 		end)
 	end)
@@ -562,20 +564,11 @@ if Network and Network.mob_attack and Network.mob_attack.on then
 		local reach = mobRadius + 4
 
 		task.spawn(function()
-			local waitBeforeHit = math.max(0, windup - 0.16)
-			if waitBeforeHit > 0 then
-				task.wait(waitBeforeHit)
-			end
-			if not running or not autoDodge or not autoDodgeMelee then
+			if mob.death_clock then
 				return
 			end
 
-			local okNow, mobNow = pcall(MobRenderer.find, mobId)
-			if not okNow or type(mobNow) ~= "table" or mobNow.death_clock then
-				return
-			end
-
-			local mPos: Vector3? = mobNow.position
+			local mPos: Vector3? = mob.position
 			if typeof(mPos) ~= "Vector3" then
 				return
 			end
@@ -591,7 +584,7 @@ if Network and Network.mob_attack and Network.mob_attack.on then
 			if dist <= safeDist then
 				local dir = if dist > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
 				local safeXZ = flatVec(mPos) + dir * (safeDist + 2)
-				performDodge(Vector3.new(safeXZ.X, hrp.Position.Y, safeXZ.Z), 0.24)
+				performDodge(Vector3.new(safeXZ.X, hrp.Position.Y, safeXZ.Z), windup + 0.12)
 			end
 		end)
 	end)
@@ -1330,6 +1323,68 @@ AutoPresetSec:AddDropdown({
 	end,
 })
 
+AutoPresetSec:AddDropdown({
+	Name = "Preset 4 Build Stat",
+	Options = { "power", "damage", "wins", "best", "health", "speed" },
+	Default = "best",
+	Callback = function(val)
+		presetStatMap[4] = val
+	end,
+})
+
+local ContextPresetSec = PresetsRight:CreateSection({ Name = "Context Auto-Switch", Icon = "repeat", Collapsible = true })
+
+ContextPresetSec:AddToggle({
+	Name = "Auto Preset on Training Pad",
+	Description = "На тренажёрке ставит пресет на Power, при выходе возвращает",
+	Default = false,
+	Callback = function(state)
+		autoPresetOnTraining = state
+		if not state and currentContextMode == "training" then
+			currentContextMode = "none"
+		end
+	end,
+})
+
+ContextPresetSec:AddToggle({
+	Name = "Auto Preset in Wins Room",
+	Description = "В зоне побед между стадиями ставит пресет на Wins, при выходе возвращает",
+	Default = false,
+	Callback = function(state)
+		autoPresetOnWinsRoom = state
+		if not state and currentContextMode == "wins" then
+			currentContextMode = "none"
+		end
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Training (Power) Preset",
+	Options = { "1", "2", "3", "4" },
+	Default = "1",
+	Callback = function(val)
+		trainingPresetIdx = tonumber(val) or 1
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Wins Room Preset",
+	Options = { "1", "2", "3", "4" },
+	Default = "3",
+	Callback = function(val)
+		winsRoomPresetIdx = tonumber(val) or 3
+	end,
+})
+
+ContextPresetSec:AddDropdown({
+	Name = "Return Preset (On Exit)",
+	Options = { "Previous", "1", "2", "3", "4" },
+	Default = "Previous",
+	Callback = function(val)
+		returnPresetMode = val
+	end,
+})
+
 local PresetActionsSec = PresetsLeft:CreateSection({ Name = "Quick Switch & Update", Icon = "layers", Collapsible = true })
 
 local function switchPreset(idx: number)
@@ -1384,7 +1439,16 @@ PresetActionsSec:AddButton({
 })
 
 PresetActionsSec:AddButton({
-	Name = "Upgrade & Save All 3 Presets",
+	Name = "Load Preset 4",
+	Icon = "star",
+	Callback = function()
+		switchPreset(4)
+		Window:Notify({ Title = "Presets", Text = "Надет Preset 4 (" .. presetStatMap[4] .. ")", Type = "info" })
+	end,
+})
+
+PresetActionsSec:AddButton({
+	Name = "Upgrade & Save All Presets",
 	Icon = "save",
 	Primary = true,
 	Callback = function()
@@ -1394,7 +1458,8 @@ PresetActionsSec:AddButton({
 		task.spawn(function()
 			isUpdatingPreset = true
 			local origIdx = detectCurrentPresetIndex()
-			for i = 1, 3 do
+			local total = math.max(3, #getPresetsData())
+			for i = 1, math.min(4, total) do
 				if not running then
 					break
 				end
@@ -1410,7 +1475,7 @@ PresetActionsSec:AddButton({
 				activePresetIndex = origIdx
 			end
 			isUpdatingPreset = false
-			Window:Notify({ Title = "Smart Presets", Text = "Все 3 пресета обновлены и сохранены!", Type = "success" })
+			Window:Notify({ Title = "Smart Presets", Text = "Все пресеты обновлены и сохранены!", Type = "success" })
 		end)
 	end,
 })
@@ -1881,6 +1946,75 @@ task.spawn(function()
 				end
 			end
 			task.wait(0.35)
+		else
+			task.wait(0.5)
+		end
+	end
+end)
+
+-- Context Auto-Switch (Training Pad & Wins Room)
+local function isInWinsRoom(pos: Vector3): boolean
+	if not StageLayout or StageLayout.TOWER or StageLayout.COLOSSUS then
+		return false
+	end
+	if StageLayout.in_rift and StageLayout.in_rift(pos) then
+		return false
+	end
+	if StageLayout.in_dungeon and StageLayout.in_dungeon(pos) then
+		return false
+	end
+	if not (StageLayout.stage_at and StageLayout.wins_room_center and StageLayout.stage_size and StageLayout.SIZE) then
+		return false
+	end
+	local s = StageLayout.stage_at(pos.Z)
+	local center = StageLayout.wins_room_center(s)
+	local sz = StageLayout.stage_size(s)
+	local halfW = StageLayout.SIZE.half_width or 36
+	local roomLen = (sz and sz.wins_room_length) or 32
+	if typeof(center) == "Vector3" then
+		return math.abs(pos.X) <= halfW and math.abs(pos.Z - center.Z) <= (roomLen / 2 + 2)
+	end
+	return false
+end
+
+task.spawn(function()
+	while running do
+		if autoPresetOnTraining or autoPresetOnWinsRoom then
+			local hrp = getHRP()
+			local inTraining = autoPresetOnTraining and ((tonumber(LocalPlayer:GetAttribute("training_pen")) or 0) > 0)
+			local inWins = autoPresetOnWinsRoom and hrp ~= nil and isInWinsRoom(hrp.Position)
+
+			local desiredMode = "none"
+			local targetPreset: number? = nil
+			if inWins then
+				desiredMode = "wins"
+				targetPreset = winsRoomPresetIdx
+			elseif inTraining then
+				desiredMode = "training"
+				targetPreset = trainingPresetIdx
+			end
+
+			if desiredMode ~= currentContextMode then
+				if desiredMode ~= "none" and targetPreset then
+					if currentContextMode == "none" then
+						savedBeforeContextPreset = detectCurrentPresetIndex()
+					end
+					currentContextMode = desiredMode
+					if Network and Network.load_preset and Network.load_preset.fire then
+						pcall(Network.load_preset.fire, targetPreset)
+						activePresetIndex = targetPreset
+					end
+				elseif currentContextMode ~= "none" then
+					currentContextMode = "none"
+					local restoreIdx = tonumber(returnPresetMode) or savedBeforeContextPreset or detectCurrentPresetIndex()
+					savedBeforeContextPreset = nil
+					if restoreIdx and Network and Network.load_preset and Network.load_preset.fire then
+						pcall(Network.load_preset.fire, restoreIdx)
+						activePresetIndex = restoreIdx
+					end
+				end
+			end
+			task.wait(0.25)
 		else
 			task.wait(0.5)
 		end
