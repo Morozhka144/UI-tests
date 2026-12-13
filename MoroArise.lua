@@ -166,9 +166,8 @@ local autoMergeItems = false
 local autoMergeElites = false
 
 -- Настройки Progression & Ghost
-local autoStrikeMobs = false
-local autoStrikeStageBosses = false
-local autoStrikeWorldBoss = false
+local autoAttackEnabled = false
+local selectedAttackTargets: { [string]: boolean } = {}
 local strikeSpeedLevel = 7
 local autoJoinWorldBoss = false
 local lastWorldBossEndAt = 0
@@ -1231,29 +1230,23 @@ RewardsSec:AddButton({
 local CombatSec = FarmRight:CreateSection({ Name = "Auto Attack (Combat)", Icon = "swords", Collapsible = true })
 
 CombatSec:AddToggle({
-	Name = "Auto Attack: Regular Mobs",
-	Description = "Бьёт обычных мобов на стадии / в рифте",
+	Name = "Auto Attack",
+	Description = "Быстрая авто-атака по выбранным типам целей",
 	Default = false,
 	Callback = function(state)
-		autoStrikeMobs = state
+		autoAttackEnabled = state
 	end,
 })
 
-CombatSec:AddToggle({
-	Name = "Auto Attack: Stage Bosses",
-	Description = "Бьёт боссов стадий (элиток)",
-	Default = false,
-	Callback = function(state)
-		autoStrikeStageBosses = state
-	end,
-})
-
-CombatSec:AddToggle({
-	Name = "Auto Attack: World Boss",
-	Description = "Бьёт мирового босса (раз в 8 мин) и его стражей",
-	Default = false,
-	Callback = function(state)
-		autoStrikeWorldBoss = state
+CombatSec:AddMultiDropdown({
+	Name = "Attack Targets",
+	Options = { "Regular Mobs", "Stage Bosses", "World Boss" },
+	Max = 3,
+	Callback = function(selectedList)
+		table.clear(selectedAttackTargets)
+		for _, targetType in ipairs(selectedList) do
+			selectedAttackTargets[targetType] = true
+		end
 	end,
 })
 
@@ -2119,20 +2112,23 @@ end))
 task.spawn(function()
 	local worldBossFirstId = (SharedConfig and SharedConfig.world_boss and tonumber(SharedConfig.world_boss.first_id)) or 65000
 	while running do
-		local anyActive = autoStrikeMobs or autoStrikeStageBosses or autoStrikeWorldBoss
+		local strikeMobs = autoAttackEnabled and selectedAttackTargets["Regular Mobs"] == true
+		local strikeStageBosses = autoAttackEnabled and selectedAttackTargets["Stage Bosses"] == true
+		local strikeWorldBoss = autoAttackEnabled and selectedAttackTargets["World Boss"] == true
+		local anyActive = strikeMobs or strikeStageBosses or strikeWorldBoss
 		if anyActive and Network and Network.strike and Network.strike.fire then
 			-- 1. Обычные мобы и боссы стадий
-			if (autoStrikeMobs or autoStrikeStageBosses) and MobRenderer and MobRenderer.all then
+			if (strikeMobs or strikeStageBosses) and MobRenderer and MobRenderer.all then
 				local ok, mobs = pcall(MobRenderer.all)
 				if ok and type(mobs) == "table" then
 					for _, mob in pairs(mobs) do
-						if not running or (not autoStrikeMobs and not autoStrikeStageBosses) then
+						if not running or not autoAttackEnabled then
 							break
 						end
 						local state = mob.state
 						if state and state:GetAttribute("alive") ~= false and state:GetAttribute("raise") == nil and mob.id then
 							local isBoss = state:GetAttribute("elite") == true
-							if (isBoss and autoStrikeStageBosses) or (not isBoss and autoStrikeMobs) then
+							if (isBoss and strikeStageBosses) or (not isBoss and strikeMobs) then
 								pcall(Network.strike.fire, mob.id)
 							end
 						end
@@ -2141,7 +2137,7 @@ task.spawn(function()
 			end
 
 			-- 2. World Boss (спавнится каждые ~8 мин)
-			if autoStrikeWorldBoss then
+			if strikeWorldBoss then
 				local wb = ReplicatedStorage:FindFirstChild("WorldBoss")
 				if wb and wb:GetAttribute("phase") == "fight" then
 					if wb:GetAttribute("guarded") == true then
