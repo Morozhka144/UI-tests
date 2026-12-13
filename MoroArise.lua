@@ -106,6 +106,8 @@ local mobAttackUnsub: any = nil
 local autoClickRemote = false
 local clickIntervalMs = 130
 local autoRebirthRemote = false
+local autoTPBetterTraining = false
+local travelWorldForTraining = false
 local autoClaimGifts = false
 local autoClaimDaily = false
 local autoClaimQuests = false
@@ -1704,6 +1706,141 @@ ClickSec:AddToggle({
 		autoRebirthRemote = state
 	end,
 })
+
+local function teleportToBestTrainingPad(onlyIfAlreadyTraining: boolean): boolean
+	local hrp = getHRP()
+	if not hrp then
+		return false
+	end
+
+	local currentPen = tonumber(LocalPlayer:GetAttribute("training_pen")) or 0
+	if onlyIfAlreadyTraining and currentPen <= 0 then
+		return false
+	end
+
+	local unlockedSet: { [number]: boolean } = {}
+	for _, s in ipairs(splitAttrList("training_unlocked")) do
+		local n = tonumber(s)
+		if n then
+			unlockedSet[n] = true
+		end
+	end
+
+	local pensCfg = SharedConfig and SharedConfig.training and SharedConfig.training.pens
+	if type(pensCfg) ~= "table" then
+		return false
+	end
+
+	local curMult = (pensCfg[currentPen] and tonumber(pensCfg[currentPen].multiplier)) or 0
+	local currentWorld = (StageLayout and tonumber(StageLayout.WORLD)) or 1
+	local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or currentWorld
+
+	-- Проверяем, не открылась ли более мощная качалка в другом мире
+	if travelWorldForTraining and Network and Network.travel_world and Network.travel_world.fire then
+		local bestGlobalWorld = currentWorld
+		local bestGlobalMult = curMult
+		for penId, _ in pairs(unlockedSet) do
+			local cfg = pensCfg[penId]
+			if cfg and (tonumber(cfg.multiplier) or 0) > bestGlobalMult then
+				local w = tonumber(cfg.world) or currentWorld
+				if w <= worldOpen then
+					bestGlobalMult = tonumber(cfg.multiplier) or 0
+					bestGlobalWorld = w
+				end
+			end
+		end
+		if bestGlobalWorld > currentWorld then
+			pcall(Network.travel_world.fire, bestGlobalWorld)
+			return true
+		end
+	end
+
+	-- Ищем лучшую разблокированную качалку в текущем мире
+	local tgFolder = workspace:FindFirstChild("TrainingGrounds", true)
+	if not tgFolder then
+		return false
+	end
+
+	local bestPenId: number? = nil
+	local bestMult = curMult
+	local bestZone: BasePart? = nil
+
+	for _, station in ipairs(tgFolder:GetChildren()) do
+		local penId = tonumber(station:GetAttribute("pen"))
+		if penId and unlockedSet[penId] then
+			local cfg = pensCfg[penId]
+			local mult = (cfg and tonumber(cfg.multiplier)) or 0
+			local zone = station:FindFirstChild("Zone")
+			if zone and zone:IsA("BasePart") and mult > bestMult then
+				bestMult = mult
+				bestPenId = penId
+				bestZone = zone
+			end
+		end
+	end
+
+	if bestPenId and bestZone and bestPenId ~= currentPen then
+		hrp.CFrame = CFrame.new(bestZone.Position + Vector3.new(0, 3, 0))
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		local cfg = pensCfg[bestPenId]
+		local padName = (cfg and cfg.name) or ("Station " .. tostring(bestPenId))
+		Window:Notify({
+			Title = "Training Upgrade",
+			Text = string.format("ТП на %s (x%s Power)", tostring(padName), tostring(bestMult)),
+			Type = "success",
+		})
+		return true
+	end
+
+	return false
+end
+
+ClickSec:AddToggle({
+	Name = "Auto TP to Better Training Pad",
+	Description = "Если открылась новая качалка после ребирта — тепает на неё",
+	Default = false,
+	Callback = function(state)
+		autoTPBetterTraining = state
+		if state then
+			task.spawn(teleportToBestTrainingPad, true)
+		end
+	end,
+})
+
+ClickSec:AddToggle({
+	Name = "Travel World for Better Training",
+	Description = "Переходить в новый мир, если лучшая качалка там",
+	Default = false,
+	Callback = function(state)
+		travelWorldForTraining = state
+	end,
+})
+
+ClickSec:AddButton({
+	Name = "TP to Best Training Pad Now",
+	Icon = "zap",
+	Callback = function()
+		local moved = teleportToBestTrainingPad(false)
+		if not moved then
+			Window:Notify({ Title = "Training", Text = "Ты уже на лучшей доступной качалке!", Type = "info" })
+		end
+	end,
+})
+
+local function onTrainingUnlockedChanged()
+	if not running or not autoTPBetterTraining then
+		return
+	end
+	task.defer(function()
+		task.wait(0.35)
+		if running and autoTPBetterTraining then
+			teleportToBestTrainingPad(true)
+		end
+	end)
+end
+
+table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("training_unlocked"):Connect(onTrainingUnlockedChanged))
+table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("rebirths"):Connect(onTrainingUnlockedChanged))
 
 local RewardsSec = FarmRight:CreateSection({ Name = "Gifts, Daily & Quests", Icon = "gift", Collapsible = true })
 
