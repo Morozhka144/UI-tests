@@ -1206,6 +1206,28 @@ RewardsSec:AddToggle({
 	end,
 })
 
+local PROMO_CODES = { "WORLD13", "WORLD12", "SORRYFORRESTART", "WORLD1RESTART2" }
+RewardsSec:AddButton({
+	Name = "Redeem All Available Codes",
+	Description = "Активирует все доступные промокоды (WORLD13, WORLD12, SORRYFORRESTART, WORLD1RESTART2)",
+	Callback = function()
+		if not (Network and Network.redeem_code and Network.redeem_code.fire) then
+			Window:Notify({ Title = "MoroElite", Text = "Network.redeem_code недоступен", Type = "error" })
+			return
+		end
+		task.spawn(function()
+			Window:Notify({ Title = "Promo Codes", Text = "Активация " .. #PROMO_CODES .. " промокодов...", Type = "info" })
+			for i, code in ipairs(PROMO_CODES) do
+				pcall(Network.redeem_code.fire, code)
+				if i < #PROMO_CODES then
+					task.wait(1.15)
+				end
+			end
+			Window:Notify({ Title = "Promo Codes", Text = "Все доступные промокоды отправлены (" .. #PROMO_CODES .. ")", Type = "success" })
+		end)
+	end,
+})
+
 local CombatSec = FarmRight:CreateSection({ Name = "Auto Attack (Combat)", Icon = "swords", Collapsible = true })
 
 CombatSec:AddToggle({
