@@ -1,16 +1,14 @@
-local RAW_URL = "https://raw.githubusercontent.com/Morozhka144/GUI2222/refs/heads/main/Lumina.lua"
-
--- безопасная загрузка
+-- Загрузка актуальной библиотеки MoroElite из репозитория GUI2222
 local Library
 local ok, err = pcall(function()
-    Library = loadstring(game:HttpGet(RAW_URL))()
+    Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Morozhka144/GUI2222/main/MoroElite.lua"))()
 end)
 if not ok or not Library then
-    warn("[TEST] Не удалось загрузить библиотеку: " .. tostring(err))
+    warn("[MTools] Не удалось загрузить библиотеку MoroElite: " .. tostring(err))
     error(err)
     return
 end
-print("[TEST] Библиотека загружена ✓")
+print("[MTools] Библиотека MoroElite успешно загружена ✓")
 
 --==================================================================
 -- СЕРВИСЫ
@@ -18,7 +16,6 @@ print("[TEST] Библиотека загружена ✓")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -26,9 +23,13 @@ local PlayerScripts = player:WaitForChild("PlayerScripts")
 local ControlModule = require(PlayerScripts:WaitForChild("PlayerModule")):GetControls()
 
 --==================================================================
--- ОКНО И ВКЛАДКИ (новый API)
+-- ОКНО И ВКЛАДКИ
 --==================================================================
-local Window = Library:CreateWindow({ Title = "MTools.lua" })
+local Window = Library:CreateWindow({
+    Title = "MTools.lua",
+    Subtitle = "v1.0",
+    ToggleKey = Enum.KeyCode.RightShift,
+})
 
 local MainTab   = Window:CreateTab({ Name = "Movement", Icon = "move" })
 local CombatTab = Window:CreateTab({ Name = "Combat",   Icon = "sword" })
@@ -63,7 +64,6 @@ local colorNames = {"White", "Green", "Red", "Dark Red", "Blue", "Light Blue", "
 
 local espSelectedColor = colorPalette["White"]
 local friendsSelectedColor = colorPalette["Green"]
-
 local friendCache = {}
 
 task.spawn(function()
@@ -207,13 +207,13 @@ end
 --==================================================================
 -- MOVEMENT TAB
 --==================================================================
-MainTab:Column("left")
-local MoveSection = MainTab:CreateSection({ Name = "Movement" })
+local MainLeft, MainRight = MainTab:Column("left"), MainTab:Column("right")
+local MoveSection = MainLeft:CreateSection({ Name = "Movement" })
+local TpSection = MainRight:CreateSection({ Name = "Teleport" })
 
 MoveSection:AddToggle({
     Name = "SpeedHack",
     Default = false,
-    Flag = "SpeedHack",
     Callback = function(state)
         isSpeedHack = state
         if state then
@@ -233,14 +233,12 @@ MoveSection:AddToggle({
 MoveSection:AddSlider({
     Name = "Walk Speed",
     Min = 16, Max = 500, Default = 50,
-    Flag = "WalkSpeedValue",
     Callback = function(val) walkSpeedValue = val end,
 })
 
 MoveSection:AddToggle({
     Name = "Fly",
     Default = false,
-    Flag = "Fly",
     Callback = function(state)
         isFlying = state
         local char = player.Character
@@ -269,12 +267,8 @@ MoveSection:AddToggle({
 MoveSection:AddSlider({
     Name = "Fly Speed",
     Min = 10, Max = 500, Default = 50,
-    Flag = "FlySpeed",
     Callback = function(val) flySpeed = val end,
 })
-
-MainTab:Column("right")
-local TpSection = MainTab:CreateSection({ Name = "Teleport" })
 
 TpSection:AddButton({
     Name = "Запомнить место",
@@ -282,7 +276,7 @@ TpSection:AddButton({
         local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
         if hrp then
             safePosition = hrp.CFrame
-            Window:Notify({ Title = "Позиция", Content = "Место сохранено!", Type = "Success", Duration = 2 })
+            Window:Notify({ Title = "Позиция", Text = "Место сохранено!", Type = "success", Duration = 2 })
         end
     end,
 })
@@ -337,20 +331,18 @@ TpSection:AddButton({
 TpSection:AddSlider({
     Name = "Скорость медл. ТП",
     Min = 10, Max = 300, Default = 100,
-    Flag = "SlowTpSpeed",
     Callback = function(val) slowTpSpeed = val end,
 })
 
 --==================================================================
 -- COMBAT TAB
 --==================================================================
-CombatTab:Column("left")
-local CombatSection = CombatTab:CreateSection({ Name = "Player Actions" })
+local CombatLeft, CombatRight = CombatTab:Column("left"), CombatTab:Column("right")
+local CombatSection = CombatLeft:CreateSection({ Name = "Player Actions" })
 
 CombatSection:AddToggle({
     Name = "Ghost",
     Default = false,
-    Flag = "Ghost",
     Callback = function(state)
         isGhost = state
         local char = player.Character
@@ -385,13 +377,14 @@ CombatSection:AddToggle({
 local targetDrop = CombatSection:AddDropdown({
     Name = "Выбрать игрока",
     Options = getPlayerNames(),
-    Flag = "SelectedTarget",
     Callback = function(val) selectedTarget = val end,
 })
 
 CombatSection:AddButton({
     Name = "Обновить список",
-    Callback = function() targetDrop.Refresh(getPlayerNames()) end,
+    Callback = function() 
+        targetDrop:Refresh(getPlayerNames()) 
+    end,
 })
 
 CombatSection:AddButton({
@@ -443,7 +436,7 @@ CombatSection:AddButton({
                     slowTpConn:Disconnect()
                 end
             end)
-            Window:Notify({ Title = "ТП", Content = "Медленная телепортация!", Type = "Info", Duration = 2 })
+            Window:Notify({ Title = "ТП", Text = "Медленная телепортация!", Type = "info", Duration = 2 })
         end
     end,
 })
@@ -451,13 +444,13 @@ CombatSection:AddButton({
 --==================================================================
 -- VISUALS TAB
 --==================================================================
-VisualTab:Column("left")
-local EspSection = VisualTab:CreateSection({ Name = "ESP" })
+local VisualLeft, VisualRight = VisualTab:Column("left"), VisualTab:Column("right")
+local EspSection = VisualLeft:CreateSection({ Name = "ESP" })
+local SkinSection = VisualRight:CreateSection({ Name = "Skin Changer" })
 
 EspSection:AddToggle({
     Name = "Enable ESP",
     Default = false,
-    Flag = "EspEnabled",
     Callback = function(state)
         isEspEnabled = state
         if state then
@@ -474,7 +467,6 @@ EspSection:AddToggle({
 EspSection:AddToggle({
     Name = "Enable Names",
     Default = false,
-    Flag = "NamesEnabled",
     Callback = function(state)
         isNamesEnabled = state
         updateEsp()
@@ -485,7 +477,6 @@ EspSection:AddDropdown({
     Name = "Режим ESP",
     Options = {"Full", "Highlight", "Box"},
     Default = "Full",
-    Flag = "EspType",
     Callback = function(val)
         espType = val
         for _, p in pairs(Players:GetPlayers()) do
@@ -498,7 +489,6 @@ EspSection:AddDropdown({
     Name = "ESP Color",
     Options = colorNames,
     Default = "White",
-    Flag = "EspColor",
     Callback = function(val) espSelectedColor = colorPalette[val] end,
 })
 
@@ -506,12 +496,8 @@ EspSection:AddDropdown({
     Name = "Friends Color",
     Options = colorNames,
     Default = "Green",
-    Flag = "FriendsColor",
     Callback = function(val) friendsSelectedColor = colorPalette[val] end,
 })
-
-VisualTab:Column("right")
-local SkinSection = VisualTab:CreateSection({ Name = "Skin Changer" })
 
 SkinSection:AddButton({
     Name = "Надеть аксессуары",
@@ -591,7 +577,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Голова
             if character:FindFirstChild("Head") then
                 for _, id in ipairs(getgenv().Head) do
                     addAccessory(id, character.Head)
@@ -599,7 +584,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Торс
             local torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
             if torso then
                 for _, id in ipairs(getgenv().Torso) do
@@ -608,7 +592,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Талия
             local waist = character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso")
             if waist and getgenv().Waist then
                 for _, id in ipairs(getgenv().Waist) do
@@ -617,7 +600,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Левое плечо
             local leftShoulder = character:FindFirstChild("LeftUpperArm") or character:FindFirstChild("Left Arm")
             if leftShoulder and getgenv().LeftShoulder then
                 for _, id in ipairs(getgenv().LeftShoulder) do
@@ -626,7 +608,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Правое плечо
             local rightShoulder = character:FindFirstChild("RightUpperArm") or character:FindFirstChild("Right Arm")
             if rightShoulder and getgenv().RightShoulder then
                 for _, id in ipairs(getgenv().RightShoulder) do
@@ -635,7 +616,6 @@ SkinSection:AddButton({
                 end
             end
 
-            -- Шея
             if getgenv().Neck then
                 local neckPart = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Head")
                 if neckPart then
@@ -646,9 +626,9 @@ SkinSection:AddButton({
                 end
             end
 
-            Window:Notify({ Title = "Skin Changer", Content = "Аксессуары надеты!", Type = "Success", Duration = 3 })
+            Window:Notify({ Title = "Skin Changer", Text = "Аксессуары надеты!", Type = "success", Duration = 3 })
         else
-            Window:Notify({ Title = "Skin Changer", Content = "Персонаж не найден!", Type = "Error", Duration = 3 })
+            Window:Notify({ Title = "Skin Changer", Text = "Персонаж не найден!", Type = "error", Duration = 3 })
         end
     end,
 })
@@ -656,13 +636,13 @@ SkinSection:AddButton({
 --==================================================================
 -- MISC TAB
 --==================================================================
-MiscTab:Column("left")
-local MiscSection = MiscTab:CreateSection({ Name = "Movement Extras" })
+local MiscLeft, MiscRight = MiscTab:Column("left"), MiscTab:Column("right")
+local MiscSection = MiscLeft:CreateSection({ Name = "Movement Extras" })
+local FunSection = MiscRight:CreateSection({ Name = "Fun" })
 
 MiscSection:AddToggle({
     Name = "Infinite Jump",
     Default = false,
-    Flag = "InfJump",
     Callback = function(state)
         isInfJump = state
         if state then
@@ -680,7 +660,6 @@ MiscSection:AddToggle({
 MiscSection:AddToggle({
     Name = "NoClip",
     Default = false,
-    Flag = "NoClip",
     Callback = function(state)
         isNoclip = state
         if state then
@@ -700,7 +679,6 @@ MiscSection:AddToggle({
 MiscSection:AddToggle({
     Name = "Anti-Fling",
     Default = false,
-    Flag = "AntiFling",
     Callback = function(state)
         isAntiFling = state
         if state then
@@ -724,13 +702,9 @@ MiscSection:AddToggle({
     end,
 })
 
-MiscTab:Column("right")
-local FunSection = MiscTab:CreateSection({ Name = "Fun" })
-
 FunSection:AddToggle({
     Name = "Insane Animation",
     Default = false,
-    Flag = "InsaneAnim",
     Callback = function(state)
         animActive = state
         if state then
@@ -755,14 +729,12 @@ FunSection:AddToggle({
 FunSection:AddSlider({
     Name = "Anim Intensity",
     Min = 1, Max = 20, Default = 1,
-    Flag = "AnimPower",
     Callback = function(val) animPower = val end,
 })
 
 FunSection:AddToggle({
     Name = "Touch Fling",
     Default = false,
-    Flag = "TouchFling",
     Callback = function(state)
         isFling = state
         if isFling then
@@ -790,7 +762,7 @@ FunSection:AddToggle({
 --==================================================================
 Window:Notify({
     Title = "MTools загружен!",
-    Content = "Приятного использования 🎉",
-    Type = "Success",
+    Text = "Приятного использования 🎉",
+    Type = "success",
     Duration = 5,
 })
