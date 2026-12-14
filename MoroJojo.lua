@@ -860,6 +860,7 @@ AttackSec:AddToggle({
 AttackSec:AddMultiDropdown({
 	Name = "Attack Targets",
 	Options = { "Regular Mobs", "Bosses" },
+	Default = { "Regular Mobs", "Bosses" },
 	Max = 2,
 	Callback = function(selectedList)
 		table.clear(attackTargets)
