@@ -111,6 +111,8 @@ local autoFuseAll = false
 local autoPickupNearby = false
 local autoPickupAll = false
 local autoBankOres = false
+local autoSellOres = false
+local selectedSellRarities: { [string]: boolean } = {}
 local isBankingOrPickingUp = false
 local autoOpenBossChests = false
 local autoCraftArrow = false
@@ -439,6 +441,19 @@ local function tpToBestTrainingStation(): boolean
 	return false
 end
 
+local function getOreValue(oreName: string): number
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	local info = oresCfg[oreName]
+	if not info then
+		return 0
+	end
+	if tonumber(info.sellValue) then
+		return tonumber(info.sellValue) :: number
+	end
+	local rarities = (EconomyConfig and EconomyConfig.RARITIES) or {}
+	return table.find(rarities, info.rarity) or 0
+end
+
 local function pickupOres(nearbyOnly: boolean): number
 	local hrp = getHRP()
 	local lod = workspace:FindFirstChild("LocalOreDrops")
@@ -448,6 +463,14 @@ local function pickupOres(nearbyOnly: boolean): number
 	local children = lod:GetChildren()
 	if #children == 0 then
 		return 0
+	end
+	-- Сортируем от самой дорогой руды к самой дешёвой
+	table.sort(children, function(a, b)
+		return getOreValue(a.Name) > getOreValue(b.Name)
+	end)
+
+	if not nearbyOnly then
+		isBankingOrPickingUp = true
 	end
 	local savedCF = hrp.CFrame
 	local picked = 0
@@ -472,11 +495,67 @@ local function pickupOres(nearbyOnly: boolean): number
 			end
 		end
 	end
-	if not nearbyOnly and picked > 0 and hrp.Parent then
-		hrp.CFrame = savedCF
-		hrp.AssemblyLinearVelocity = Vector3.zero
+	if not nearbyOnly then
+		if picked > 0 and hrp.Parent then
+			hrp.CFrame = savedCF
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+		isBankingOrPickingUp = false
 	end
 	return picked
+end
+
+local function sellSelectedRarityOres(): boolean
+	local sellRemote = Remotes:FindFirstChild("SellShards")
+	local data = PlayerState and PlayerState.Data
+	if not sellRemote or not data or type(data.ForgeShards) ~= "table" then
+		return false
+	end
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	local toSell: { [string]: number } = {}
+	local countTypes = 0
+	for oreName, cnt in pairs(data.ForgeShards) do
+		local n = math.floor(tonumber(cnt) or 0)
+		local info = oresCfg[oreName]
+		if n > 0 and info and info.rarity and selectedSellRarities[info.rarity] == true then
+			toSell[oreName] = n
+			countTypes += 1
+		end
+	end
+	if countTypes == 0 then
+		return false
+	end
+	local ok, res = pcall(function()
+		return sellRemote:InvokeServer(toSell)
+	end)
+	if ok and type(res) == "table" and res.ok then
+		return true
+	end
+	-- Если нет SellAnywhere, быстро тепаемся к SellStall / BaseSpawn, продаём и возвращаемся
+	if ok and type(res) == "table" and type(res.err) == "string" and res.err:lower():find("base") then
+		local hrp = getHRP()
+		if hrp then
+			local stall = workspace:FindFirstChild("SellStall")
+			local baseCF = if stall then stall:GetPivot() else (LocalPlayer:GetAttribute("BaseSpawn") or CFrame.new(0, 5, 0))
+			if typeof(baseCF) == "CFrame" then
+				isBankingOrPickingUp = true
+				local savedCF = hrp.CFrame
+				hrp.CFrame = baseCF + Vector3.new(0, 3, 0)
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				task.wait(0.2)
+				local ok2, res2 = pcall(function()
+					return sellRemote:InvokeServer(toSell)
+				end)
+				if hrp.Parent then
+					hrp.CFrame = savedCF
+					hrp.AssemblyLinearVelocity = Vector3.zero
+				end
+				isBankingOrPickingUp = false
+				return ok2 and type(res2) == "table" and res2.ok == true
+			end
+		end
+	end
+	return false
 end
 
 local function getMaxCarryCapacity(): number
@@ -913,6 +992,40 @@ OresSec:AddButton({
 	Callback = function()
 		task.spawn(function()
 			bankCarriedOres(true)
+		end)
+	end,
+})
+
+OresSec:AddToggle({
+	Name = "Auto Sell Selected Rarities",
+	Description = "Автоматически продаёт руду выбранных редкостей из ForgeShards",
+	Default = false,
+	Callback = function(state)
+		autoSellOres = state
+	end,
+})
+
+OresSec:AddMultiDropdown({
+	Name = "Rarities to Sell",
+	Options = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" },
+	Max = 12,
+	Callback = function(selectedList)
+		table.clear(selectedSellRarities)
+		for _, r in ipairs(selectedList) do
+			selectedSellRarities[r] = true
+		end
+	end,
+})
+
+OresSec:AddButton({
+	Name = "Sell Selected Rarities Now",
+	Callback = function()
+		task.spawn(function()
+			if sellSelectedRarityOres() then
+				Window:Notify({ Title = "Auto Sell", Text = "Выбранные редкости проданы", Type = "success" })
+			else
+				Window:Notify({ Title = "Auto Sell", Text = "Нет подходящей руды для продажи", Type = "info" })
+			end
 		end)
 	end,
 })
@@ -1458,6 +1571,9 @@ task.spawn(function()
 		end
 		if autoCraftArrow then
 			craftArrowOnce()
+		end
+		if autoSellOres then
+			sellSelectedRarityOres()
 		end
 		if autoUseArrow then
 			useArrowOnce(useArrowRarity)
