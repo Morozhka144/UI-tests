@@ -121,6 +121,7 @@ local selectedEggName = "Starter Egg"
 local hatchCount = 1
 local autoOpenBossChests = false
 local autoCraftArrow = false
+local autoForgeSkip = false
 local forgeMode = "Cheapest First (4 Ores)"
 local autoUseArrow = false
 local useArrowRarity = "Common"
@@ -1114,6 +1115,48 @@ ForgeSec:AddToggle({
 	end,
 })
 
+local function applyForgeSkip()
+	if not autoForgeSkip then
+		return
+	end
+	if LocalPlayer:GetAttribute("ForgeSkip") ~= true then
+		LocalPlayer:SetAttribute("ForgeSkip", true)
+	end
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then
+		return
+	end
+	local cutSkip = pg:FindFirstChild("CutsceneSkip")
+	if cutSkip and cutSkip:IsA("ScreenGui") and cutSkip.Enabled then
+		local btn = cutSkip:FindFirstChild("Button", true)
+		if btn and btn:IsA("GuiButton") and type(firesignal) == "function" then
+			pcall(firesignal, btn.Activated)
+		end
+	end
+	local stud = pg:FindFirstChild("StudUI")
+	local forgePanel = stud and stud:FindFirstChild("Forge", true)
+	local corner = forgePanel and forgePanel:FindFirstChild("Corner", true)
+	local skipBtn = corner and corner:FindFirstChild("Skip")
+	if skipBtn and skipBtn:IsA("GuiButton") then
+		local lbl = skipBtn:FindFirstChild("Label", true)
+		if lbl and lbl:IsA("TextLabel") and lbl.Text:find("OFF") and type(firesignal) == "function" then
+			pcall(firesignal, skipBtn.Activated)
+		end
+	end
+end
+
+ForgeSec:AddToggle({
+	Name = "Auto Skip Forge Cutscene",
+	Description = "Автоматически включает Skip в кузне и пропускает анимацию крафта",
+	Default = false,
+	Callback = function(state)
+		autoForgeSkip = state
+		if state then
+			applyForgeSkip()
+		end
+	end,
+})
+
 ForgeSec:AddDropdown({
 	Name = "Forge Mode",
 	Options = {
@@ -1756,6 +1799,9 @@ task.spawn(function()
 					end
 				end
 			end
+		end
+		if autoForgeSkip then
+			applyForgeSkip()
 		end
 		task.wait(0.35)
 	end
