@@ -269,17 +269,48 @@ local function findBestSafeSpot(hrpPos: Vector3): Vector3?
 	if not isPointUnsafe(hrpXZ, dodgeMargin, hrpPos.Y) then
 		return nil
 	end
-	local radii = { 8, 14, 22, 30, 40, 52 }
+
+	-- Якорь поля битвы: ближайший враг в 60 студах или точка до начала доджа
+	local anchorXZ = if preDodgeCF then flatVec(preDodgeCF.Position) else hrpXZ
+	local nearEnemies = getFilteredEnemies(hrpPos, 60)
+	if nearEnemies[1] and nearEnemies[1].Position then
+		anchorXZ = flatVec(nearEnemies[1].Position)
+	end
+
+	local bestXZ: Vector3? = nil
+	local bestScore = math.huge
 	local steps = 16
-	for _, r in ipairs(radii) do
-		for i = 0, steps - 1 do
-			local ang = (i / steps) * math.pi * 2
-			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
-			if not isPointUnsafe(candXZ, dodgeMargin, hrpPos.Y) then
-				local safeY = if not isGhost then (raycastGroundY(candXZ.X, hrpPos.Y, candXZ.Z) or hrpPos.Y) else hrpPos.Y
-				return Vector3.new(candXZ.X, safeY, candXZ.Z)
+
+	local function tryCenter(centerXZ: Vector3, radii: { number }, maxAnchorDist: number, margin: number)
+		for _, r in ipairs(radii) do
+			for i = 0, steps - 1 do
+				local ang = (i / steps) * math.pi * 2
+				local candXZ = centerXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+				local distAnchor = (candXZ - anchorXZ).Magnitude
+				if distAnchor <= maxAnchorDist and not isPointUnsafe(candXZ, margin, hrpPos.Y) then
+					local distHrp = (candXZ - hrpXZ).Magnitude
+					local score = distAnchor * 1.4 + distHrp * 0.6
+					if score < bestScore then
+						bestScore = score
+						bestXZ = candXZ
+					end
+				end
 			end
 		end
+	end
+
+	-- Ищем безопасную точку в сторону от угроз, оставаясь в пределах поля боя (<= 38 студов от якоря)
+	tryCenter(hrpXZ, { 8, 14, 22, 30 }, 38, dodgeMargin)
+	tryCenter(anchorXZ, { 14, 20, 28, 34 }, 38, dodgeMargin)
+
+	if not bestXZ then
+		-- Запасной поиск чуть шире и с меньшим отступом
+		tryCenter(anchorXZ, { 16, 24, 34, 44 }, 52, 2)
+	end
+
+	if bestXZ then
+		local safeY = if not isGhost then (raycastGroundY(bestXZ.X, hrpPos.Y, bestXZ.Z) or hrpPos.Y) else hrpPos.Y
+		return Vector3.new(bestXZ.X, safeY, bestXZ.Z)
 	end
 	return nil
 end
