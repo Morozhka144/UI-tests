@@ -72,6 +72,7 @@ local ForgeConfig = require(Shared.Config.ForgeConfig)
 local EconomyConfig = require(Shared.Config.EconomyConfig)
 local OreDropConfig = require(Shared.Config.OreDropConfig)
 local CarryConfig = require(Shared.Config.CarryConfig)
+local TraitConfig = require(Shared.Config.TraitConfig)
 
 -- Состояние
 local running = true
@@ -120,6 +121,9 @@ local autoBuyOreUpgrades = false
 local autoBuyTree = false
 local autoLevelStand = false
 local autoClaimIndex = false
+local autoRollTrait = false
+local targetTraitTier = "Legendary"
+local targetTraitName = "Any"
 local promoCodeInput = ""
 
 -- Passes & Exploits
@@ -1145,6 +1149,59 @@ PromoSec:AddButton({
 	end,
 })
 
+local TraitOptions: { string } = { "Any" }
+if TraitConfig and type(TraitConfig.TRAITS) == "table" then
+	for _, t in ipairs(TraitConfig.TRAITS) do
+		local tName = t.Name or t.name or t.Id or t.id
+		if type(tName) == "string" then
+			table.insert(TraitOptions, tName)
+		end
+	end
+end
+
+local TraitSec = ExpLeft:CreateSection({ Name = "Stand Traits (Auto Roll)", Icon = "sparkles", Collapsible = true })
+
+TraitSec:AddToggle({
+	Name = "Auto Roll Trait",
+	Description = "Автоматически крутит чар стенда через TraitRoll до нужной редкости/чара",
+	Default = false,
+	Callback = function(state)
+		autoRollTrait = state
+	end,
+})
+
+TraitSec:AddDropdown({
+	Name = "Stop At Tier",
+	Options = { "Any", "Epic", "Legendary", "Mythic", "Secret" },
+	Default = "Legendary",
+	Callback = function(val)
+		targetTraitTier = val
+	end,
+})
+
+TraitSec:AddDropdown({
+	Name = "Stop At Specific Trait",
+	Options = TraitOptions,
+	Default = "Any",
+	Callback = function(val)
+		targetTraitName = val
+	end,
+})
+
+TraitSec:AddButton({
+	Name = "Roll Trait Once",
+	Callback = function()
+		local r = Remotes:FindFirstChild("TraitRoll")
+		if r then
+			task.spawn(function()
+				pcall(function()
+					r:InvokeServer()
+				end)
+			end)
+		end
+	end,
+})
+
 local ZoneList: { string } = {}
 local ZoneByName: { [string]: string } = {}
 for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
@@ -1434,6 +1491,33 @@ task.spawn(function()
 			pcall(function()
 				Remotes.ClaimIndex:InvokeServer()
 			end)
+		end
+		if autoRollTrait and Remotes:FindFirstChild("TraitRoll") then
+			local standId = getEquippedStand()
+			local tData = PlayerState and PlayerState.Data and PlayerState.Data.Trait
+			local rolls = (tData and tonumber(tData.Rolls)) or 0
+			local curTraitId = (standId and tData and type(tData.ByStand) == "table" and tData.ByStand[standId]) or ""
+			local matched = false
+			if targetTraitName ~= "Any" and curTraitId ~= "" then
+				if curTraitId == targetTraitName or curTraitId:lower() == targetTraitName:gsub("%s+", ""):lower() then
+					matched = true
+				end
+			elseif targetTraitTier ~= "Any" and curTraitId ~= "" and TraitConfig and TraitConfig.ById then
+				local info = TraitConfig.ById[curTraitId]
+				local tier = info and (info.Tier or info.tier or info.Rarity or info.rarity)
+				local ranks = TraitConfig.TIER_RANK
+				if tier and ranks and ranks[tier] and ranks[targetTraitTier] and ranks[tier] >= ranks[targetTraitTier] then
+					matched = true
+				end
+			end
+			if matched then
+				autoRollTrait = false
+				Window:Notify({ Title = "Traits", Text = "Выпал нужный чар: " .. tostring(curTraitId), Type = "success" })
+			elseif rolls > 0 then
+				pcall(function()
+					Remotes.TraitRoll:InvokeServer()
+				end)
+			end
 		end
 		if autoClaimQuests and Remotes:FindFirstChild("ClaimQuest") and QuestsUI and QuestsUI.Rows and PlayerState.Data then
 			local ok, rows = pcall(QuestsUI.Rows, PlayerState.Data)
