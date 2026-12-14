@@ -473,17 +473,29 @@ local function pickupOres(nearbyOnly: boolean): number
 	return picked
 end
 
-local function bankCarriedOres(): boolean
+local function bankCarriedOres(force: boolean?): boolean
 	local hrp = getHRP()
-	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
-	local baseCF = LocalPlayer:GetAttribute("BaseSpawn")
-	if not hrp or carried <= 0 or typeof(baseCF) ~= "CFrame" then
+	if not hrp then
 		return false
+	end
+	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+	if not force and carried <= 0 then
+		return false
+	end
+	local baseCF = if hrp.Position.X > 1500 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+	if typeof(baseCF) ~= "CFrame" then
+		baseCF = LocalPlayer:GetAttribute("BaseSpawn")
+	end
+	if typeof(baseCF) ~= "CFrame" then
+		baseCF = CFrame.new(0, 5, 0)
 	end
 	local savedCF = hrp.CFrame
 	hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
 	hrp.AssemblyLinearVelocity = Vector3.zero
-	task.wait(0.4)
+	local deadline = os.clock() + 0.5
+	repeat
+		task.wait(0.05)
+	until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
 	if hrp.Parent then
 		hrp.CFrame = savedCF
 		hrp.AssemblyLinearVelocity = Vector3.zero
@@ -867,10 +879,11 @@ OresSec:AddToggle({
 })
 
 OresSec:AddButton({
-	Name = "Bank Carried Ores Now",
+	Name = "Empty Backpack (TP Spawn & Back)",
+	Description = "Тепает на спавн, сдаёт руду из рюкзака и сразу возвращает назад",
 	Callback = function()
 		task.spawn(function()
-			bankCarriedOres()
+			bankCarriedOres(true)
 		end)
 	end,
 })
