@@ -1285,12 +1285,13 @@ local function hatchEggOnce(): (boolean, any)
 	if not petsRemote or not eggCfg then
 		return false, "no_egg"
 	end
+	local payload = { Egg = eggCfg.id, Count = hatchCount }
 	local ok, res = pcall(function()
-		return petsRemote:InvokeServer("Hatch", eggCfg.id, hatchCount)
+		return petsRemote:InvokeServer("Hatch", payload)
 	end)
 	if ok and type(res) == "table" and res.Ok == false and type(res.Reason) == "string" then
 		local rLow = res.Reason:lower()
-		if (rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and typeof(eggCfg.anchor) == "Vector3" then
+		if (rLow:find("walk") or rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and typeof(eggCfg.anchor) == "Vector3" then
 			local hrp = getHRP()
 			if hrp then
 				isBankingOrPickingUp = true
@@ -1299,7 +1300,7 @@ local function hatchEggOnce(): (boolean, any)
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				task.wait(0.15)
 				ok, res = pcall(function()
-					return petsRemote:InvokeServer("Hatch", eggCfg.id, hatchCount)
+					return petsRemote:InvokeServer("Hatch", payload)
 				end)
 				if hrp.Parent and not autoHatchEgg then
 					hrp.CFrame = savedCF
