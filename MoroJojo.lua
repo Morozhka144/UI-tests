@@ -63,6 +63,7 @@ local Client = ReplicatedStorage:WaitForChild("Client")
 local PlayerState = require(Client.Core.PlayerState)
 local PredictedCast = require(Client.Core.PredictedCast)
 local EnemyUI = require(Client.UI.World.EnemyUI)
+local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
 local StandDecks = require(Shared.Combat.StandDecks)
 local TrainingConfig = require(Shared.Config.TrainingConfig)
@@ -114,6 +115,7 @@ local autoFuseAll = false
 local autoPickupNearby = false
 local autoPickupAll = false
 local selectedPickupRarities: { [string]: boolean } = {}
+local selectedPickupOres: { [string]: boolean } = {}
 local autoBankOres = false
 local autoSellOres = false
 local selectedSellRarities: { [string]: boolean } = {}
@@ -506,13 +508,20 @@ local function getOreValue(oreName: string): number
 end
 
 local function isOreAllowedToPickup(oreName: string): boolean
-	if next(selectedPickupRarities) == nil then
+	local hasOreFilter = next(selectedPickupOres) ~= nil
+	local hasRarityFilter = next(selectedPickupRarities) ~= nil
+	if not hasOreFilter and not hasRarityFilter then
 		return true
 	end
-	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
-	local info = oresCfg[oreName]
-	if info and info.rarity then
-		return selectedPickupRarities[info.rarity] == true
+	if hasOreFilter and selectedPickupOres[oreName] == true then
+		return true
+	end
+	if hasRarityFilter then
+		local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+		local info = oresCfg[oreName]
+		if info and info.rarity and selectedPickupRarities[info.rarity] == true then
+			return true
+		end
 	end
 	return false
 end
@@ -1046,11 +1055,34 @@ OresSec:AddToggle({
 })
 
 OresSec:AddToggle({
-	Name = "Auto Pickup All Ores",
-	Description = "Периодически собирает всю руду на карте и возвращает назад",
+	Name = "Auto Pickup Needed Ores (TP)",
+	Description = "Периодически тепается к нужной руде (по вайт-листам), собирает и возвращает назад",
 	Default = false,
 	Callback = function(state)
 		autoPickupAll = state
+	end,
+})
+
+local OreNameList: { string } = {}
+do
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	for oName, _ in pairs(oresCfg) do
+		table.insert(OreNameList, oName)
+	end
+	table.sort(OreNameList, function(a, b)
+		return getOreValue(a) > getOreValue(b)
+	end)
+end
+
+OresSec:AddMultiDropdown({
+	Name = "Target Ores Whitelist",
+	Options = OreNameList,
+	Max = math.max(1, #OreNameList),
+	Callback = function(selectedList)
+		table.clear(selectedPickupOres)
+		for _, o in ipairs(selectedList) do
+			selectedPickupOres[o] = true
+		end
 	end,
 })
 
@@ -1067,7 +1099,7 @@ OresSec:AddMultiDropdown({
 })
 
 OresSec:AddButton({
-	Name = "Pickup All Ores Now",
+	Name = "TP & Collect Needed Ores Now",
 	Callback = function()
 		task.spawn(function()
 			local n = pickupOres(false)
@@ -2057,7 +2089,17 @@ task.spawn(function()
 			local standId = getEquippedStand()
 			if hrp and standId then
 				local enemies = getFilteredEnemies(hrp.Position, if autoTPToEnemy then 400 else attackRange)
+				local myZone = if ZoneLocator and ZoneLocator.Under then ZoneLocator.Under(hrp.Position) else nil
 				local target = enemies[1]
+				if autoTPToEnemy and type(myZone) == "string" then
+					target = nil
+					for _, e in ipairs(enemies) do
+						if e.Position and ZoneLocator.Under(e.Position) == myZone then
+							target = e
+							break
+						end
+					end
+				end
 				if target and target.Position then
 					if autoTPToEnemy and not isBankingOrPickingUp and target.Distance and target.Distance > 22 then
 						if not (autoDodge and isPointUnsafe(flatVec(hrp.Position), dodgeMargin, hrp.Position.Y)) then
