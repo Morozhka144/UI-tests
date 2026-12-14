@@ -117,6 +117,7 @@ local autoSellOres = false
 local selectedSellRarities: { [string]: boolean } = {}
 local isBankingOrPickingUp = false
 local autoHatchEgg = false
+local autoEquipBestPets = false
 local selectedEggName = "Starter Egg"
 local hatchCount = 1
 local autoOpenBossChests = false
@@ -1397,6 +1398,35 @@ EggsSec:AddButton({
 	end,
 })
 
+EggsSec:AddToggle({
+	Name = "Auto Equip Best Pets",
+	Description = "Автоматически надевает лучших питомцев через Remotes.Pets('EquipBest')",
+	Default = false,
+	Callback = function(state)
+		autoEquipBestPets = state
+		if state and Remotes:FindFirstChild("Pets") then
+			task.spawn(function()
+				pcall(function()
+					Remotes.Pets:InvokeServer("EquipBest")
+				end)
+			end)
+		end
+	end,
+})
+
+EggsSec:AddButton({
+	Name = "Equip Best Pets Now",
+	Callback = function()
+		if Remotes:FindFirstChild("Pets") then
+			task.spawn(function()
+				pcall(function()
+					Remotes.Pets:InvokeServer("EquipBest")
+				end)
+			end)
+		end
+	end,
+})
+
 -- Tab 3: Passes & Misc
 local ExpLeft = ExploitsTab:Column("left")
 local ExpRight = ExploitsTab:Column("right")
@@ -1929,6 +1959,11 @@ task.spawn(function()
 		if autoEquipBest and Remotes:FindFirstChild("EquipBest") then
 			pcall(function()
 				Remotes.EquipBest:InvokeServer()
+			end)
+		end
+		if autoEquipBestPets and Remotes:FindFirstChild("Pets") then
+			pcall(function()
+				Remotes.Pets:InvokeServer("EquipBest")
 			end)
 		end
 		if autoFuseAll and Remotes:FindFirstChild("FuseAll") then
