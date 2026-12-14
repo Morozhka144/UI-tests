@@ -140,7 +140,6 @@ local activeHazards: { HazardEntry } = {}
 
 -- Настройки Smart Presets & Gear
 local autoUpdatePreset = false
-local includeRelicsInAutoPreset = true
 local presetStatMap: { [number]: string } = {
 	[1] = "power",
 	[2] = "damage",
@@ -294,12 +293,10 @@ end
 local function detectCurrentPresetIndex(): number
 	local presets = getPresetsData()
 	local eqItems = splitAttrList("equipped_items")
-	local eqRelics = splitAttrList("equipped_relics")
 	for idx, p in ipairs(presets) do
 		if type(p) == "table" then
 			local pItems = if type(p.items) == "table" then p.items else {}
-			local pRelics = if type(p.relics) == "table" then p.relics else {}
-			if sameMultiset(pItems, eqItems) and sameMultiset(pRelics, eqRelics) then
+			if sameMultiset(pItems, eqItems) then
 				return idx
 			end
 		end
@@ -321,32 +318,17 @@ local function getOpenItemSlots(): { number }
 	return slots
 end
 
-local function getOpenRelicSlots(): { number }
-	local maxSlots = 3
-	if SharedConfig and SharedConfig.dungeons and type(SharedConfig.dungeons.slots) == "number" then
-		maxSlots = SharedConfig.dungeons.slots
-	end
-	local slots: { number } = {}
-	for i = 1, maxSlots do
-		table.insert(slots, i)
-	end
-	return slots
-end
-
 local function equipBestAndSavePreset(presetIdx: number, silent: boolean?): boolean
 	if not (Network and Network.equip_best and Network.equip_best.fire and Network.save_preset and Network.save_preset.fire) then
 		return false
 	end
 	local stat = presetStatMap[presetIdx] or "power"
-	local beforeItems = splitAttrList("equipped_items")
-	local beforeRelics = splitAttrList("equipped_relics")
 
 	pcall(Network.equip_best.fire, {
 		keep = false,
 		items = stat,
-		relics = if includeRelicsInAutoPreset then stat else "skip",
+		relics = "skip",
 		item_slots = getOpenItemSlots(),
-		relic_slots = getOpenRelicSlots(),
 	})
 
 	task.wait(0.4)
@@ -355,18 +337,13 @@ local function equipBestAndSavePreset(presetIdx: number, silent: boolean?): bool
 	end
 
 	local afterItems = splitAttrList("equipped_items")
-	local afterRelics = splitAttrList("equipped_relics")
 	local presets = getPresetsData()
 	local savedP = presets[presetIdx]
 	local savedItems = if type(savedP) == "table" and type(savedP.items) == "table" then savedP.items else {}
-	local savedRelics = if type(savedP) == "table" and type(savedP.relics) == "table" then savedP.relics else {}
 
 	local changedFromSaved = not sameMultiset(afterItems, savedItems)
-		or (includeRelicsInAutoPreset and not sameMultiset(afterRelics, savedRelics))
-	local changedFromBefore = not sameMultiset(afterItems, beforeItems)
-		or not sameMultiset(afterRelics, beforeRelics)
 
-	if changedFromSaved or changedFromBefore then
+	if changedFromSaved then
 		pcall(Network.save_preset.fire, presetIdx)
 		if not silent then
 			return true
@@ -487,6 +464,75 @@ local function isInsideColossusArena(posXZ: Vector3): boolean
 	return (posXZ - center).Magnitude <= maxR
 end
 
+local function isInsideCurrentArenaBounds(posXZ: Vector3, originPos: Vector3?): boolean
+	if StageLayout and StageLayout.COLOSSUS then
+		return isInsideColossusArena(posXZ)
+	end
+	if not StageLayout then
+		return true
+	end
+	local refPos = originPos or (getHRP() and getHRP().Position)
+	if refPos and StageLayout.in_rift and StageLayout.in_rift(refPos) then
+		if SharedConfig and SharedConfig.rift and SharedConfig.rift.center then
+			local center = flatVec(SharedConfig.rift.center)
+			local maxR = (tonumber(SharedConfig.rift.arena_radius or SharedConfig.rift.radius) or 78) - 4
+			return (posXZ - center).Magnitude <= maxR
+		end
+		return true
+	end
+	local halfW = ((StageLayout.SIZE and tonumber(StageLayout.SIZE.half_width)) or 36) - 4
+	if math.abs(posXZ.X) > halfW then
+		return false
+	end
+	if refPos and not StageLayout.TOWER and StageLayout.arena_at and StageLayout.top_z and StageLayout.locked_z then
+		local curArena = StageLayout.arena_at(refPos)
+		if curArena then
+			local topZ = StageLayout.top_z(curArena)
+			local lockZ = StageLayout.locked_z(curArena)
+			if type(topZ) == "number" and type(lockZ) == "number" then
+				local minZ = math.min(topZ, lockZ) + 4
+				local maxZ = math.max(topZ, lockZ) - 4
+				if minZ < maxZ and (posXZ.Z < minZ or posXZ.Z > maxZ) then
+					return false
+				end
+			end
+		end
+	end
+	return true
+end
+
+local function clampXZToCurrentArena(posXZ: Vector3, originPos: Vector3?): Vector3
+	if StageLayout and StageLayout.COLOSSUS and SharedConfig and SharedConfig.rift and SharedConfig.colossus then
+		local center = flatVec(SharedConfig.rift.center)
+		local maxR = (tonumber(SharedConfig.colossus.arena_radius) or 84) - 6
+		local delta = posXZ - center
+		if delta.Magnitude > maxR and delta.Magnitude > 0.01 then
+			local clamped = center + delta.Unit * maxR
+			return Vector3.new(clamped.X, 0, clamped.Z)
+		end
+		return posXZ
+	end
+	local halfW = ((StageLayout and StageLayout.SIZE and tonumber(StageLayout.SIZE.half_width)) or 36) - 4
+	local cx = math.clamp(posXZ.X, -halfW, halfW)
+	local cz = posXZ.Z
+	local refPos = originPos or (getHRP() and getHRP().Position)
+	if refPos and StageLayout and not StageLayout.TOWER and StageLayout.arena_at and StageLayout.top_z and StageLayout.locked_z then
+		local curArena = StageLayout.arena_at(refPos)
+		if curArena then
+			local topZ = StageLayout.top_z(curArena)
+			local lockZ = StageLayout.locked_z(curArena)
+			if type(topZ) == "number" and type(lockZ) == "number" then
+				local minZ = math.min(topZ, lockZ) + 4
+				local maxZ = math.max(topZ, lockZ) - 4
+				if minZ < maxZ then
+					cz = math.clamp(cz, minZ, maxZ)
+				end
+			end
+		end
+	end
+	return Vector3.new(cx, 0, cz)
+end
+
 local function getHotPlates(): { { pos: Vector3, halfX: number, halfZ: number } }
 	local plates: { { pos: Vector3, halfX: number, halfZ: number } } = {}
 	local ce = workspace:FindFirstChild("ColossusEffects")
@@ -505,8 +551,8 @@ local function getHotPlates(): { { pos: Vector3, halfX: number, halfZ: number } 
 	return plates
 end
 
-local function isPointUnsafe(posXZ: Vector3, margin: number, platesCache: { { pos: Vector3, halfX: number, halfZ: number } }?): boolean
-	if not isInsideColossusArena(posXZ) then
+local function isPointUnsafe(posXZ: Vector3, margin: number, platesCache: { { pos: Vector3, halfX: number, halfZ: number } }?, originPos: Vector3?): boolean
+	if not isInsideCurrentArenaBounds(posXZ, originPos) then
 		return true
 	end
 
@@ -546,7 +592,7 @@ local function findBestSafeSpot(hrpPos: Vector3): Vector3?
 	local plates = getHotPlates()
 	local hrpXZ = flatVec(hrpPos)
 
-	if not isPointUnsafe(hrpXZ, dodgeMargin, plates) then
+	if not isPointUnsafe(hrpXZ, dodgeMargin, plates, hrpPos) then
 		return nil
 	end
 
@@ -559,7 +605,7 @@ local function findBestSafeSpot(hrpPos: Vector3): Vector3?
 		for i = 0, angleSteps - 1 do
 			local ang = (i / angleSteps) * math.pi * 2
 			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
-			if not isPointUnsafe(candXZ, dodgeMargin, plates) then
+			if not isPointUnsafe(candXZ, dodgeMargin, plates, hrpPos) then
 				local d = (candXZ - hrpXZ).Magnitude
 				if d < bestDist then
 					bestDist = d
@@ -577,7 +623,7 @@ local function findBestSafeSpot(hrpPos: Vector3): Vector3?
 		for i = 0, angleSteps - 1 do
 			local ang = (i / angleSteps) * math.pi * 2
 			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
-			if not isPointUnsafe(candXZ, 1.5, plates) then
+			if not isPointUnsafe(candXZ, 1.5, plates, hrpPos) then
 				return Vector3.new(candXZ.X, hrpPos.Y, candXZ.Z)
 			end
 		end
@@ -823,8 +869,23 @@ local function tryAriseMob(id: number, pos: Vector3?, allowTP: boolean, stateObj
 
 	triedAriseIds[id] = os.clock()
 
-	-- Нажимаем клавишу E для родного обработчика AriseElite
-	pressKeyE()
+	-- Прямой вызов сети + ProximityPrompt (не трогаем VirtualInputManager на телефоне, чтобы не пропадали кнопки)
+	if Network and Network.arise and Network.arise.fire then
+		pcall(Network.arise.fire, id)
+	end
+	if type(fireproximityprompt) == "function" then
+		for _, obj in ipairs(workspace:GetChildren()) do
+			if obj.Name == "AriseAnchor" then
+				local pp = obj:FindFirstChildOfClass("ProximityPrompt")
+				if pp then
+					pcall(fireproximityprompt, pp)
+				end
+			end
+		end
+	end
+	if not UserInputService.TouchEnabled then
+		pressKeyE()
+	end
 
 	if didTP and returnAfterAriseTP and hrp.Parent then
 		-- Ждём пока пройдёт анимация и сервер обработает Arise (до 2.8 сек)
@@ -1534,15 +1595,6 @@ AutoPresetSec:AddToggle({
 	end,
 })
 
-AutoPresetSec:AddToggle({
-	Name = "Include Relics",
-	Description = "Также автоматически подбирать и сохранять реликвии",
-	Default = true,
-	Callback = function(state)
-		includeRelicsInAutoPreset = state
-	end,
-})
-
 AutoPresetSec:AddDropdown({
 	Name = "Preset 1 Build Stat",
 	Options = { "power", "damage", "wins", "best", "health", "speed" },
@@ -1835,20 +1887,22 @@ local function onInventoryChanged()
 		if autoDeleteOnDrop then
 			deleteSelectedRarityItems()
 		end
-		if autoUpdatePreset and not isUpdatingPreset then
+		if autoUpdatePreset and not isUpdatingPreset and currentContextMode == "none" then
 			isUpdatingPreset = true
 			task.wait(0.25)
-			local idx = detectCurrentPresetIndex()
-			activePresetIndex = idx
-			local updated = equipBestAndSavePreset(idx)
-			isUpdatingPreset = false
-			if updated then
-				Window:Notify({
-					Title = "Smart Presets",
-					Text = string.format("Новый лучший предмет! Preset %d (%s) сохранён", idx, presetStatMap[idx]),
-					Type = "success",
-				})
+			if currentContextMode == "none" then
+				local idx = detectCurrentPresetIndex()
+				activePresetIndex = idx
+				local updated = equipBestAndSavePreset(idx)
+				if updated then
+					Window:Notify({
+						Title = "Smart Presets",
+						Text = string.format("Новый лучший предмет! Preset %d (%s) сохранён", idx, presetStatMap[idx]),
+						Type = "success",
+					})
+				end
 			end
+			isUpdatingPreset = false
 		end
 	end)
 end
@@ -1865,7 +1919,6 @@ local function onElitesChanged()
 end
 
 table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("items"):Connect(onInventoryChanged))
-table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("relics"):Connect(onInventoryChanged))
 table.insert(extraConnections, LocalPlayer:GetAttributeChangedSignal("elites"):Connect(onElitesChanged))
 
 -- ===================================================================== --
@@ -2231,9 +2284,9 @@ task.spawn(function()
 					if threatPos then
 						local delta = hrpXZ - threatPos
 						local dir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
-						local targetXZ = threatPos + dir * (threatSafeDist + 3)
-						local clampedX = math.clamp(targetXZ.X, -28, 28)
-						hrp.CFrame = CFrame.new(clampedX, hrp.Position.Y, targetXZ.Z) * hrp.CFrame.Rotation
+						local rawTargetXZ = threatPos + dir * (threatSafeDist + 3)
+						local safeXZ = clampXZToCurrentArena(rawTargetXZ, hrp.Position)
+						hrp.CFrame = CFrame.new(safeXZ.X, hrp.Position.Y, safeXZ.Z) * hrp.CFrame.Rotation
 						hrp.AssemblyLinearVelocity = Vector3.zero
 					end
 				end
@@ -2325,8 +2378,9 @@ task.spawn(function()
 	end
 end)
 
--- Auto Progress Stages (заходит на арену -> бьёт мобов издалека и доджит -> забирает победы в конце)
+-- Auto Progress Stages (заходит на арену с 1-го доступного стейджа -> бьёт мобов издалека и доджит -> забирает победы в конце)
 task.spawn(function()
+	local sawAliveInStage: number? = nil
 	while running do
 		if autoProgress and StageLayout and SharedConfig and SharedConfig.worlds then
 			local hrp = getHRP()
@@ -2334,22 +2388,40 @@ task.spawn(function()
 				local worldIdx = tonumber(StageLayout.WORLD) or 1
 				local worldCfg = SharedConfig.worlds[worldIdx]
 				local worldOpen = tonumber(LocalPlayer:GetAttribute("world_open")) or 1
-				local highestStage = tonumber(LocalPlayer:GetAttribute("highest_stage")) or 1
+				local stageCleared = tonumber(LocalPlayer:GetAttribute("stage_cleared")) or 0
 
-				if worldCfg and highestStage > (worldCfg.last_stage or 9999) and worldOpen > worldIdx then
+				if worldCfg and stageCleared >= (worldCfg.last_stage or 9999) and worldOpen > worldIdx then
 					if Network and Network.travel_world and Network.travel_world.fire then
 						pcall(Network.travel_world.fire, worldIdx + 1)
+						sawAliveInStage = nil
 						task.wait(3)
 						continue
 					end
 				end
 
 				if worldCfg then
-					local targetStage = math.clamp(highestStage, worldCfg.first_stage or 1, worldCfg.last_stage or highestStage)
-					local stageCleared = tonumber(LocalPlayer:GetAttribute("stage_cleared")) or 0
+					local firstStage = worldCfg.first_stage or 1
+					local lastStage = worldCfg.last_stage or math.max(firstStage, stageCleared + 1)
+					local targetStage = math.clamp(stageCleared + 1, firstStage, lastStage)
 					local curArena = StageLayout.arena_at and StageLayout.arena_at(hrp.Position)
 
-					if stageCleared >= targetStage and StageLayout.wins_room_center then
+					local aliveInStage = 0
+					if curArena == targetStage and MobRenderer and MobRenderer.all then
+						local ok, mobs = pcall(MobRenderer.all)
+						if ok and type(mobs) == "table" then
+							for _, mob in pairs(mobs) do
+								local state = mob.state
+								if state and state:GetAttribute("alive") ~= false and state:GetAttribute("raise") == nil then
+									aliveInStage += 1
+								end
+							end
+						end
+						if aliveInStage > 0 then
+							sawAliveInStage = targetStage
+						end
+					end
+
+					if (stageCleared >= targetStage or (curArena == targetStage and sawAliveInStage == targetStage and aliveInStage == 0)) and StageLayout.wins_room_center then
 						-- Все мобы стадии убиты: заходим в комнату побед забрать победы и открыть следующую
 						local winsPos = StageLayout.wins_room_center(targetStage)
 						if typeof(winsPos) == "Vector3" and (flatVec(hrp.Position) - flatVec(winsPos)).Magnitude > 6 then
@@ -2358,6 +2430,7 @@ task.spawn(function()
 						end
 					elseif curArena ~= targetStage and StageLayout.top_z and StageLayout.locked_z then
 						-- Заходим в комнату стадии (безопасно у входа, не в толпе мобов)
+						sawAliveInStage = nil
 						local topZ = StageLayout.top_z(targetStage)
 						local lockZ = StageLayout.locked_z(targetStage)
 						local entryZ = topZ - math.min(12, math.abs(topZ - lockZ) * 0.25)
@@ -2382,6 +2455,7 @@ task.spawn(function()
 			end
 			task.wait(math.max(0.05, 0.52 - strikeSpeedLevel * 0.05))
 		else
+			sawAliveInStage = nil
 			task.wait(0.5)
 		end
 	end
