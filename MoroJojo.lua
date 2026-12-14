@@ -1698,7 +1698,7 @@ local function goldenAllPetsOnce()
 			local copies = tonumber(info.Copies) or 0
 			if copies >= (needs - 1) then
 				pcall(function()
-					petsRemote:InvokeServer("Golden", uid)
+					petsRemote:InvokeServer("Golden", { Pet = uid })
 				end)
 			end
 		end
