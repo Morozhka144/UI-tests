@@ -872,22 +872,11 @@ local function tryAriseMob(id: number, pos: Vector3?, allowTP: boolean, stateObj
 
 	triedAriseIds[id] = os.clock()
 
-	-- Прямой вызов сети + ProximityPrompt (не трогаем VirtualInputManager на телефоне, чтобы не пропадали кнопки)
-	if Network and Network.arise and Network.arise.fire then
+	-- Родной обработчик игры (работает и на ПК, и на телефоне, не пряча сенсорные кнопки)
+	if AriseMod and type(AriseMod.try) == "function" then
+		pcall(AriseMod.try, id)
+	elseif Network and Network.arise and Network.arise.fire then
 		pcall(Network.arise.fire, id)
-	end
-	if type(fireproximityprompt) == "function" then
-		for _, obj in ipairs(workspace:GetChildren()) do
-			if obj.Name == "AriseAnchor" then
-				local pp = obj:FindFirstChildOfClass("ProximityPrompt")
-				if pp then
-					pcall(fireproximityprompt, pp)
-				end
-			end
-		end
-	end
-	if not UserInputService.TouchEnabled then
-		pressKeyE()
 	end
 
 	if didTP and returnAfterAriseTP and hrp.Parent then
