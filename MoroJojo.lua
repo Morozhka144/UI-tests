@@ -1688,28 +1688,32 @@ local function buyPotionsOnce()
 		return
 	end
 	local data = PlayerState and PlayerState.Data
-	local bought = (data and data.PotionStock and data.PotionStock.Bought) or {}
-	local slot = if PotionConfig.Slot then PotionConfig.Slot(workspace:GetServerTimeNow()) else (data and data.PotionStock and data.PotionStock.Slot)
-	local seed = LocalPlayer:GetAttribute((PotionConfig and PotionConfig.SEED_ATTRIBUTE) or "PotionSeed")
-	if not (slot and seed and PotionConfig.StockFor) then
+	local stockData = data and data.PotionStock
+	local slot = if PotionConfig.Slot then PotionConfig.Slot(workspace:GetServerTimeNow()) else (stockData and stockData.Slot)
+	local bought = if type(stockData) == "table" and stockData.Slot == slot and type(stockData.Bought) == "table" then stockData.Bought else {}
+	local seed = workspace:GetAttribute((PotionConfig and PotionConfig.SEED_ATTRIBUTE) or "PotionSeed")
+	if type(seed) ~= "number" then
+		seed = 0
+	end
+	if not (slot and PotionConfig.StockFor) then
 		return
 	end
-	local okStock, stock = pcall(PotionConfig.StockFor, slot, seed)
+	local okStock, stock = pcall(PotionConfig.StockFor, seed, slot)
 	if not okStock or type(stock) ~= "table" then
 		return
 	end
-	for _, entry in ipairs(stock) do
-		if type(entry) == "table" then
-			local pType = entry.type or entry.Type or entry.id or entry.Id
-			local pTier = entry.tier or entry.Tier
-			local maxQty = tonumber(entry.count or entry.Count or entry.stock or entry.Stock) or 1
-			if pType and pTier and selectedPotionTypes[pType] == true then
-				local bagKey = pType .. "." .. pTier
-				local curBought = tonumber(bought[bagKey]) or 0
-				if curBought < maxQty then
-					pcall(function()
-						buyRemote:InvokeServer(bagKey)
-					end)
+	for pType, tiersMap in pairs(stock) do
+		if selectedPotionTypes[pType] == true and type(tiersMap) == "table" then
+			for pTier, qty in pairs(tiersMap) do
+				local maxQty = tonumber(qty) or 0
+				if maxQty > 0 then
+					local bagKey = pType .. "." .. pTier
+					local curBought = tonumber(bought[bagKey]) or 0
+					if curBought < maxQty then
+						pcall(function()
+							buyRemote:InvokeServer(pType, pTier)
+						end)
+					end
 				end
 			end
 		end
@@ -1734,7 +1738,7 @@ local function usePotionsOnce()
 					local bagKey = pType .. "." .. tier
 					if (tonumber(data.PotionBag[bagKey]) or 0) > 0 then
 						pcall(function()
-							useRemote:InvokeServer(bagKey, 1)
+							useRemote:InvokeServer(pType, tier)
 						end)
 						break
 					end
