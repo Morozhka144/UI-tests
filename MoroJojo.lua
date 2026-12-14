@@ -68,6 +68,9 @@ local StandDecks = require(Shared.Combat.StandDecks)
 local TrainingConfig = require(Shared.Config.TrainingConfig)
 local TeleportConfig = require(Shared.Config.TeleportConfig)
 local ShopConfig = require(Shared.Config.ShopConfig)
+local ForgeConfig = require(Shared.Config.ForgeConfig)
+local EconomyConfig = require(Shared.Config.EconomyConfig)
+local OreDropConfig = require(Shared.Config.OreDropConfig)
 
 -- Состояние
 local running = true
@@ -102,6 +105,19 @@ local autoClaimDaily = false
 local autoCollectOffline = false
 local autoEquipBest = false
 local autoFuseAll = false
+local autoPickupNearby = false
+local autoPickupAll = false
+local autoBankOres = false
+local autoOpenBossChests = false
+local autoCraftArrow = false
+local forgeMode = "Cheapest First (4 Ores)"
+local autoUseArrow = false
+local useArrowRarity = "Common"
+local autoBuyOreUpgrades = false
+local autoBuyTree = false
+local autoLevelStand = false
+local autoClaimIndex = false
+local promoCodeInput = ""
 
 -- Passes & Exploits
 local unlockPassesActive = false
@@ -385,6 +401,153 @@ local function tpToBestTrainingStation(): boolean
 	return false
 end
 
+local function pickupOres(nearbyOnly: boolean): number
+	local hrp = getHRP()
+	local lod = workspace:FindFirstChild("LocalOreDrops")
+	if not hrp or not lod or type(fireproximityprompt) ~= "function" then
+		return 0
+	end
+	local children = lod:GetChildren()
+	if #children == 0 then
+		return 0
+	end
+	local savedCF = hrp.CFrame
+	local picked = 0
+	for _, drop in ipairs(children) do
+		if not running then
+			break
+		end
+		local pp = drop:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if pp and pp.Enabled then
+			local pos = if drop:IsA("BasePart") then drop.Position elseif drop:IsA("Model") then drop:GetPivot().Position else nil
+			if pos then
+				local dist = (pos - hrp.Position).Magnitude
+				if not nearbyOnly or dist <= math.max(pp.MaxActivationDistance + 8, 28) then
+					if not nearbyOnly and dist > pp.MaxActivationDistance then
+						hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						task.wait(0.06)
+					end
+					pcall(fireproximityprompt, pp)
+					picked += 1
+				end
+			end
+		end
+	end
+	if not nearbyOnly and picked > 0 and hrp.Parent then
+		hrp.CFrame = savedCF
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end
+	return picked
+end
+
+local function bankCarriedOres(): boolean
+	local hrp = getHRP()
+	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+	local baseCF = LocalPlayer:GetAttribute("BaseSpawn")
+	if not hrp or carried <= 0 or typeof(baseCF) ~= "CFrame" then
+		return false
+	end
+	local savedCF = hrp.CFrame
+	hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	task.wait(0.4)
+	if hrp.Parent then
+		hrp.CFrame = savedCF
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end
+	return true
+end
+
+local function craftArrowOnce(): (boolean, any)
+	local forgeRemote = Remotes:FindFirstChild("Forge")
+	local data = PlayerState and PlayerState.Data
+	if not forgeRemote or not data or type(data.ForgeShards) ~= "table" then
+		return false, "no_data"
+	end
+	local minOres = (ForgeConfig and ForgeConfig.MIN_ORES) or 4
+	local maxOres = (ForgeConfig and ForgeConfig.MAX_ORES) or 10
+	local maxKinds = (ForgeConfig and ForgeConfig.MAX_RARITIES) or 4
+	local wantCount = if forgeMode:find("10") then maxOres else minOres
+	local bestFirst = forgeMode:find("Best") ~= nil
+
+	local available: { { name: string, count: number, score: number } } = {}
+	local totalAvail = 0
+	local rarityList = (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Ancient", "Transcendent" }
+	local oresCfg = (OreDropConfig and OreDropConfig.ORES) or (EconomyConfig and EconomyConfig.ORES) or {}
+
+	for oreName, cnt in pairs(data.ForgeShards) do
+		local n = math.floor(tonumber(cnt) or 0)
+		if n > 0 then
+			local info = oresCfg[oreName]
+			local rIdx = (info and info.rarity and table.find(rarityList, info.rarity)) or 1
+			local val = (info and tonumber(info.sellValue)) or rIdx
+			table.insert(available, { name = oreName, count = n, score = rIdx * 100000 + val })
+			totalAvail += n
+		end
+	end
+
+	if totalAvail < minOres then
+		return false, "not_enough"
+	end
+
+	table.sort(available, function(a, b)
+		if bestFirst then
+			return a.score > b.score
+		end
+		return a.score < b.score
+	end)
+
+	local selection: { [string]: number } = {}
+	local pickedTotal = 0
+	local pickedKinds = 0
+	local targetTotal = math.min(wantCount, totalAvail)
+
+	for _, entry in ipairs(available) do
+		if pickedTotal >= targetTotal or pickedKinds >= maxKinds then
+			break
+		end
+		local take = math.min(entry.count, targetTotal - pickedTotal)
+		if take > 0 then
+			selection[entry.name] = take
+			pickedTotal += take
+			pickedKinds += 1
+		end
+	end
+
+	if pickedTotal < minOres then
+		return false, "not_enough"
+	end
+
+	local ok, res = pcall(function()
+		return forgeRemote:InvokeServer(selection)
+	end)
+	return ok, res
+end
+
+local function useArrowOnce(rarity: string): (boolean, any)
+	local useRemote = Remotes:FindFirstChild("UseArrow")
+	local data = PlayerState and PlayerState.Data
+	if not useRemote or not data or type(data.Arrows) ~= "table" then
+		return false, "no_data"
+	end
+	local targetRarity = rarity
+	if targetRarity == "All" then
+		for r, cnt in pairs(data.Arrows) do
+			if (tonumber(cnt) or 0) > 0 then
+				targetRarity = r
+				break
+			end
+		end
+	end
+	if targetRarity == "All" or (tonumber(data.Arrows[targetRarity]) or 0) <= 0 then
+		return false, "no_arrows"
+	end
+	return pcall(function()
+		return useRemote:InvokeServer(targetRarity)
+	end)
+end
+
 -- ===================================================================== --
 --                              GHOST MODE                               --
 -- ===================================================================== --
@@ -623,6 +786,127 @@ TrainSec:AddToggle({
 	end,
 })
 
+local OresSec = FarmLeft:CreateSection({ Name = "Ores, Pickup & Bank", Icon = "gem", Collapsible = true })
+
+OresSec:AddToggle({
+	Name = "Auto Pickup Nearby Ores",
+	Description = "Автоматически подбирает руду рядом с персонажем",
+	Default = false,
+	Callback = function(state)
+		autoPickupNearby = state
+	end,
+})
+
+OresSec:AddToggle({
+	Name = "Auto Pickup All Ores",
+	Description = "Периодически собирает всю руду на карте и возвращает назад",
+	Default = false,
+	Callback = function(state)
+		autoPickupAll = state
+	end,
+})
+
+OresSec:AddButton({
+	Name = "Pickup All Ores Now",
+	Callback = function()
+		task.spawn(function()
+			local n = pickupOres(false)
+			Window:Notify({ Title = "Ores", Text = "Собрано руды: " .. tostring(n), Type = "info" })
+		end)
+	end,
+})
+
+OresSec:AddToggle({
+	Name = "Auto Bank Carried Ores",
+	Description = "Автоматически относит руду на базу, когда руки заполнены",
+	Default = false,
+	Callback = function(state)
+		autoBankOres = state
+	end,
+})
+
+OresSec:AddButton({
+	Name = "Bank Carried Ores Now",
+	Callback = function()
+		task.spawn(function()
+			bankCarriedOres()
+		end)
+	end,
+})
+
+OresSec:AddToggle({
+	Name = "Auto Open Boss Chests",
+	Default = false,
+	Callback = function(state)
+		autoOpenBossChests = state
+	end,
+})
+
+local ForgeSec = FarmLeft:CreateSection({ Name = "Forge & Arrows", Icon = "sparkles", Collapsible = true })
+
+ForgeSec:AddToggle({
+	Name = "Auto Craft Arrows (Forge)",
+	Description = "Автоматически крафтит стрелы из руды в кузнице",
+	Default = false,
+	Callback = function(state)
+		autoCraftArrow = state
+	end,
+})
+
+ForgeSec:AddDropdown({
+	Name = "Forge Mode",
+	Options = {
+		"Cheapest First (4 Ores)",
+		"Cheapest Max (10 Ores)",
+		"Best First (4 Ores)",
+		"Best Max (10 Ores)",
+	},
+	Default = "Cheapest First (4 Ores)",
+	Callback = function(val)
+		forgeMode = val
+	end,
+})
+
+ForgeSec:AddButton({
+	Name = "Craft Arrow Now",
+	Callback = function()
+		task.spawn(function()
+			local ok, res = craftArrowOnce()
+			if ok and type(res) == "table" and res.ok then
+				Window:Notify({ Title = "Forge", Text = "Скрафчена стрела: " .. tostring(res.rarity), Type = "success" })
+			else
+				Window:Notify({ Title = "Forge", Text = "Не хватает руды (нужно мин. 4)", Type = "warning" })
+			end
+		end)
+	end,
+})
+
+ForgeSec:AddToggle({
+	Name = "Auto Use Arrows",
+	Default = false,
+	Callback = function(state)
+		autoUseArrow = state
+	end,
+})
+
+ForgeSec:AddDropdown({
+	Name = "Arrow Rarity",
+	Options = { "All", "Common", "Rare", "Epic", "Legendary", "Mythic", "Ancient", "Transcendent" },
+	Default = "Common",
+	Callback = function(val)
+		useArrowRarity = val
+	end,
+})
+
+ForgeSec:AddButton({
+	Name = "Use Arrow Now",
+	Callback = function()
+		task.spawn(function()
+			useArrowOnce(useArrowRarity)
+		end)
+	end,
+})
+
 local RewardsSec = FarmRight:CreateSection({ Name = "Quests, Daily & Gear", Icon = "gift", Collapsible = true })
 
 RewardsSec:AddToggle({
@@ -679,6 +963,42 @@ RewardsSec:AddButton({
 	end,
 })
 
+local UpgradesSec = FarmRight:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
+
+UpgradesSec:AddToggle({
+	Name = "Auto Buy Ore Upgrades",
+	Description = "Автоматически качает Carry, Cash, Luck, Health",
+	Default = false,
+	Callback = function(state)
+		autoBuyOreUpgrades = state
+	end,
+})
+
+UpgradesSec:AddToggle({
+	Name = "Auto Buy Upgrade Tree",
+	Description = "Автоматически открывает узлы дерева улучшений",
+	Default = false,
+	Callback = function(state)
+		autoBuyTree = state
+	end,
+})
+
+UpgradesSec:AddToggle({
+	Name = "Auto Level Up Stand",
+	Default = false,
+	Callback = function(state)
+		autoLevelStand = state
+	end,
+})
+
+UpgradesSec:AddToggle({
+	Name = "Auto Claim Index",
+	Default = false,
+	Callback = function(state)
+		autoClaimIndex = state
+	end,
+})
+
 -- Tab 3: Passes & Misc
 local ExpLeft = ExploitsTab:Column("left")
 local ExpRight = ExploitsTab:Column("right")
@@ -708,6 +1028,39 @@ PassSec:AddButton({
 				pcall(function()
 					Remotes.GroupGift:InvokeServer()
 				end)
+			end)
+		end
+	end,
+})
+
+local PromoSec = ExpLeft:CreateSection({ Name = "Promo Codes", Icon = "ticket", Collapsible = true })
+
+PromoSec:AddTextbox({
+	Name = "Promo Code",
+	Placeholder = "Введи код...",
+	Callback = function(val)
+		promoCodeInput = tostring(val or "")
+	end,
+})
+
+PromoSec:AddButton({
+	Name = "Redeem Code",
+	Callback = function()
+		local code = string.gsub(promoCodeInput, "^%s*(.-)%s*$", "%1")
+		if #code == 0 then
+			return
+		end
+		local promoRemote = Remotes:FindFirstChild("PromoCode")
+		if promoRemote then
+			task.spawn(function()
+				local ok, res = pcall(function()
+					return promoRemote:InvokeServer(code)
+				end)
+				Window:Notify({
+					Title = "Promo Code",
+					Text = ok and tostring(res) or "Ошибка отправки",
+					Type = ok and "info" or "error",
+				})
 			end)
 		end
 	end,
@@ -900,6 +1253,38 @@ task.spawn(function()
 	end
 end)
 
+-- Fast Pickup & Chests Loop
+task.spawn(function()
+	while running do
+		if autoPickupNearby then
+			pickupOres(true)
+		end
+		if autoPickupAll then
+			pickupOres(false)
+		end
+		if autoBankOres then
+			local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+			local carryLevel = (PlayerState and PlayerState.Data and PlayerState.Data.ShardUpgrades and tonumber(PlayerState.Data.ShardUpgrades.Carry)) or 0
+			local maxCarry = 3 + carryLevel * 2
+			if carried >= maxCarry then
+				bankCarriedOres()
+			end
+		end
+		if autoOpenBossChests and type(fireproximityprompt) == "function" then
+			local bc = workspace:FindFirstChild("BossChests")
+			if bc then
+				for _, chest in ipairs(bc:GetChildren()) do
+					local pp = chest:FindFirstChildWhichIsA("ProximityPrompt", true)
+					if pp and pp.Enabled then
+						pcall(fireproximityprompt, pp)
+					end
+				end
+			end
+		end
+		task.wait(0.35)
+	end
+end)
+
 -- Farm & Rewards Loops
 task.spawn(function()
 	while running do
@@ -911,6 +1296,42 @@ task.spawn(function()
 				task.wait(0.4)
 				tpToBestTrainingStation()
 			end
+		end
+		if autoCraftArrow then
+			craftArrowOnce()
+		end
+		if autoUseArrow then
+			useArrowOnce(useArrowRarity)
+		end
+		if autoBuyOreUpgrades and Remotes:FindFirstChild("BuyOreUpgrade") then
+			for _, id in ipairs({ "Carry", "Cash", "Luck", "Health" }) do
+				pcall(function()
+					Remotes.BuyOreUpgrade:InvokeServer(id)
+				end)
+			end
+		end
+		if autoBuyTree and Remotes:FindFirstChild("TreeBuy") then
+			local treeFolder = ReplicatedStorage:FindFirstChild("UpgradeTreeLayout")
+			local bought = (PlayerState and PlayerState.Data and PlayerState.Data.TreeBought) or {}
+			if treeFolder then
+				for _, node in ipairs(treeFolder:GetChildren()) do
+					if not bought[node.Name] and node.Name ~= "RoomFX" and node.Name ~= "Backdrops" and node.Name ~= "Backdrop" and node.Name ~= "Origin" then
+						pcall(function()
+							Remotes.TreeBuy:InvokeServer(node.Name)
+						end)
+					end
+				end
+			end
+		end
+		if autoLevelStand and Remotes:FindFirstChild("LevelStand") then
+			pcall(function()
+				Remotes.LevelStand:InvokeServer()
+			end)
+		end
+		if autoClaimIndex and Remotes:FindFirstChild("ClaimIndex") then
+			pcall(function()
+				Remotes.ClaimIndex:InvokeServer()
+			end)
 		end
 		if autoClaimQuests and Remotes:FindFirstChild("ClaimQuest") and QuestsUI and QuestsUI.Rows and PlayerState.Data then
 			local ok, rows = pcall(QuestsUI.Rows, PlayerState.Data)
