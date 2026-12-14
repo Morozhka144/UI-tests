@@ -477,11 +477,12 @@ end
 --                                  UI                                   --
 -- ===================================================================== --
 local Window = Library:CreateWindow({
-	Name = "MoroElite",
+	Title = "Moro Elite",
 	Subtitle = "Stand Simulator · M1, Dodge & Passes",
-	Theme = "Crimson",
+	ToggleKey = Enum.KeyCode.RightShift,
 })
 
+Window:AddTabLabel("Main")
 local CombatTab = Window:CreateTab({ Name = "Combat & Dodge", Icon = "swords" })
 local FarmTab = Window:CreateTab({ Name = "Farm & Rewards", Icon = "zap" })
 local ExploitsTab = Window:CreateTab({ Name = "Passes & Misc", Icon = "shield" })
@@ -979,6 +980,49 @@ table.insert(extraConnections, UserInputService.JumpRequest:Connect(function()
 		hum:ChangeState(Enum.HumanoidStateType.Jumping)
 	end
 end))
+
+-- ===================================================================== --
+--                          PROFILE & SETTINGS                           --
+-- ===================================================================== --
+local ProfileSec = Window:GetProfileTab():Column("left"):CreateSection({ Name = "Session Stats", Icon = "activity" })
+ProfileSec:AddStat({
+	Name = "Equipped Stand",
+	Get = function()
+		return tostring(getEquippedStand() or "None")
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Power",
+	Get = function()
+		return tostring((PlayerState and PlayerState.Data and PlayerState.Data.Power) or 0)
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Cash",
+	Get = function()
+		return tostring((PlayerState and PlayerState.Data and PlayerState.Data.Cash) or 0)
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Rebirths",
+	Get = function()
+		return tostring((PlayerState and PlayerState.Data and PlayerState.Data.Rebirths) or 0)
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Ghost Mode",
+	Get = function()
+		return isGhost and '<font color="#3CDC82">ON</font>' or "off"
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Passes (Client)",
+	Get = function()
+		return unlockPassesActive and '<font color="#3CDC82">UNLOCKED</font>' or "off"
+	end,
+})
+
+Window:AddSettingsTab()
 
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
