@@ -886,7 +886,10 @@ local Window = Library:CreateWindow({
 
 Window:AddTabLabel("Main")
 local CombatTab = Window:CreateTab({ Name = "Combat & Dodge", Icon = "swords" })
-local FarmTab = Window:CreateTab({ Name = "Farm & Rewards", Icon = "zap" })
+local FarmTab = Window:CreateTab({ Name = "Training & Gear", Icon = "flame" })
+local OresTab = Window:CreateTab({ Name = "Ores & Forge", Icon = "gem" })
+Window:AddTabLabel("Pets & Extras")
+local PetsTab = Window:CreateTab({ Name = "Pets & Potions", Icon = "egg" })
 local ExploitsTab = Window:CreateTab({ Name = "Passes & Misc", Icon = "shield" })
 
 -- Tab 1: Combat & Dodge
@@ -998,9 +1001,13 @@ DodgeSec:AddSlider({
 	end,
 })
 
--- Tab 2: Farm & Rewards
+-- Tab 2: Training & Gear / Ores & Forge / Pets & Potions
 local FarmLeft = FarmTab:Column("left")
 local FarmRight = FarmTab:Column("right")
+local OresLeft = OresTab:Column("left")
+local OresRight = OresTab:Column("right")
+local PetsLeft = PetsTab:Column("left")
+local PetsRight = PetsTab:Column("right")
 
 local TrainSec = FarmLeft:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
 
@@ -1035,7 +1042,7 @@ TrainSec:AddToggle({
 	end,
 })
 
-local OresSec = FarmLeft:CreateSection({ Name = "Ores, Pickup & Bank", Icon = "gem", Collapsible = true })
+local OresSec = OresLeft:CreateSection({ Name = "Ores, Pickup & Bank", Icon = "gem", Collapsible = true })
 
 OresSec:AddToggle({
 	Name = "Auto Pickup Nearby Ores",
@@ -1138,7 +1145,7 @@ OresSec:AddToggle({
 	end,
 })
 
-local ForgeSec = FarmLeft:CreateSection({ Name = "Forge & Arrows", Icon = "sparkles", Collapsible = true })
+local ForgeSec = OresRight:CreateSection({ Name = "Forge & Arrows", Icon = "sparkles", Collapsible = true })
 
 ForgeSec:AddToggle({
 	Name = "Auto Craft Arrows (Forge)",
@@ -1401,7 +1408,7 @@ local function sellWeakArmorOnce()
 	end
 end
 
-local ArmorSec = FarmLeft:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
+local ArmorSec = FarmRight:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
 
 ArmorSec:AddToggle({
 	Name = "Auto Forge Armor",
@@ -1516,7 +1523,7 @@ RewardsSec:AddButton({
 	end,
 })
 
-local UpgradesSec = FarmRight:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
+local UpgradesSec = FarmLeft:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
 
 UpgradesSec:AddToggle({
 	Name = "Auto Buy Ore Upgrades",
@@ -1605,7 +1612,7 @@ local function hatchEggOnce(): (boolean, any)
 	return ok, res
 end
 
-local EggsSec = FarmRight:CreateSection({ Name = "Eggs & Pets", Icon = "egg", Collapsible = true })
+local EggsSec = PetsLeft:CreateSection({ Name = "Eggs & Pets", Icon = "egg", Collapsible = true })
 
 EggsSec:AddToggle({
 	Name = "Auto Hatch Egg",
@@ -1737,7 +1744,7 @@ local function usePotionsOnce()
 	end
 end
 
-local PotionsSec = FarmRight:CreateSection({ Name = "Potions (Auto Buy & Use)", Icon = "flask-conical", Collapsible = true })
+local PotionsSec = PetsRight:CreateSection({ Name = "Potions (Auto Buy & Use)", Icon = "flask-conical", Collapsible = true })
 
 PotionsSec:AddToggle({
 	Name = "Auto Buy Potions",
