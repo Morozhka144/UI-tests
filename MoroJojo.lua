@@ -627,21 +627,13 @@ local function sellSelectedRarityOres(): boolean
 end
 
 local function getMaxCarryCapacity(): number
-	local baseCap = (CarryConfig and tonumber(CarryConfig.Capacity)) or 5
-	local carryLvl = (PlayerState and PlayerState.Data and PlayerState.Data.ShardUpgrades and tonumber(PlayerState.Data.ShardUpgrades.Carry)) or 0
-	local bonus = carryLvl
-	if EconomyConfig and type(EconomyConfig.UPGRADES) == "table" then
-		for _, u in ipairs(EconomyConfig.UPGRADES) do
-			if u.id == "Carry" and type(u.Effect) == "function" then
-				local ok, eff = pcall(u.Effect, carryLvl)
-				if ok and type(eff) == "number" then
-					bonus = eff
-				end
-				break
-			end
+	if OreDropConfig and type(OreDropConfig.CarryOf) == "function" and PlayerState and PlayerState.Data then
+		local ok, cap = pcall(OreDropConfig.CarryOf, PlayerState.Data)
+		if ok and type(cap) == "number" and cap > 0 then
+			return math.floor(cap)
 		end
 	end
-	return math.max(1, math.floor(baseCap + bonus))
+	return (CarryConfig and tonumber(CarryConfig.Capacity)) or 5
 end
 
 local function bankCarriedOres(force: boolean?): boolean
