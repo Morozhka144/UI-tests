@@ -116,7 +116,6 @@ local autoFuseAll = false
 local autoPickupNearby = false
 local autoPickupAll = false
 local selectedPickupRarities: { [string]: boolean } = {}
-local selectedPickupOres: { [string]: boolean } = {}
 local autoBankOres = false
 local autoSellOres = false
 local selectedSellRarities: { [string]: boolean } = {}
@@ -509,20 +508,13 @@ local function getOreValue(oreName: string): number
 end
 
 local function isOreAllowedToPickup(oreName: string): boolean
-	local hasOreFilter = next(selectedPickupOres) ~= nil
-	local hasRarityFilter = next(selectedPickupRarities) ~= nil
-	if not hasOreFilter and not hasRarityFilter then
+	if next(selectedPickupRarities) == nil then
 		return true
 	end
-	if hasOreFilter and selectedPickupOres[oreName] == true then
-		return true
-	end
-	if hasRarityFilter then
-		local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
-		local info = oresCfg[oreName]
-		if info and info.rarity and selectedPickupRarities[info.rarity] == true then
-			return true
-		end
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	local info = oresCfg[oreName]
+	if info and info.rarity then
+		return selectedPickupRarities[info.rarity] == true
 	end
 	return false
 end
@@ -1066,33 +1058,10 @@ OresSec:AddToggle({
 
 OresSec:AddToggle({
 	Name = "Auto Pickup Needed Ores (TP)",
-	Description = "Периодически тепается к нужной руде (по вайт-листам), собирает и возвращает назад",
+	Description = "Периодически тепается к руде выбранных редкостей, собирает и возвращает назад",
 	Default = false,
 	Callback = function(state)
 		autoPickupAll = state
-	end,
-})
-
-local OreNameList: { string } = {}
-do
-	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
-	for oName, _ in pairs(oresCfg) do
-		table.insert(OreNameList, oName)
-	end
-	table.sort(OreNameList, function(a, b)
-		return getOreValue(a) > getOreValue(b)
-	end)
-end
-
-OresSec:AddMultiDropdown({
-	Name = "Target Ores Whitelist",
-	Options = OreNameList,
-	Max = math.max(1, #OreNameList),
-	Callback = function(selectedList)
-		table.clear(selectedPickupOres)
-		for _, o in ipairs(selectedList) do
-			selectedPickupOres[o] = true
-		end
 	end,
 })
 
