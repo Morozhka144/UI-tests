@@ -455,6 +455,31 @@ local function pruneExpiredHazards()
 	end
 end
 
+local function raycastGroundY(x: number, refY: number, z: number): number?
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	if LocalPlayer.Character then
+		table.insert(ignore, LocalPlayer.Character)
+	end
+	local ce = workspace:FindFirstChild("ColossusEffects")
+	if ce then
+		table.insert(ignore, ce)
+	end
+	local mobs = workspace:FindFirstChild("Mobs")
+	if mobs then
+		table.insert(ignore, mobs)
+	end
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+
+	local hit = workspace:Raycast(Vector3.new(x, refY + 40, z), Vector3.new(0, -120, 0), params)
+	if hit and hit.Instance then
+		return hit.Position.Y + 3.2
+	end
+	return nil
+end
+
 local function isInsideColossusArena(posXZ: Vector3): boolean
 	if not (StageLayout and StageLayout.COLOSSUS and SharedConfig and SharedConfig.rift and SharedConfig.colossus) then
 		return true
@@ -468,11 +493,21 @@ local function isInsideCurrentArenaBounds(posXZ: Vector3, originPos: Vector3?): 
 	if StageLayout and StageLayout.COLOSSUS then
 		return isInsideColossusArena(posXZ)
 	end
+	local hrp = getHRP()
+	local refPos = originPos or (hrp and hrp.Position)
+	if not refPos then
+		return true
+	end
+
+	-- Проверяем, что под точкой есть твёрдый пол (чтобы не тепало в пустоту / под землю)
+	if not isGhost and raycastGroundY(posXZ.X, refPos.Y, posXZ.Z) == nil then
+		return false
+	end
+
 	if not StageLayout then
 		return true
 	end
-	local refPos = originPos or (getHRP() and getHRP().Position)
-	if refPos and StageLayout.in_rift and StageLayout.in_rift(refPos) then
+	if StageLayout.in_rift and StageLayout.in_rift(refPos) then
 		if SharedConfig and SharedConfig.rift and SharedConfig.rift.center then
 			local center = flatVec(SharedConfig.rift.center)
 			local maxR = (tonumber(SharedConfig.rift.arena_radius or SharedConfig.rift.radius) or 78) - 4
@@ -480,57 +515,23 @@ local function isInsideCurrentArenaBounds(posXZ: Vector3, originPos: Vector3?): 
 		end
 		return true
 	end
-	local halfW = ((StageLayout.SIZE and tonumber(StageLayout.SIZE.half_width)) or 36) - 4
-	if math.abs(posXZ.X) > halfW then
-		return false
+	if StageLayout.TOWER or (StageLayout.in_dungeon and StageLayout.in_dungeon(refPos)) then
+		return true
 	end
-	if refPos and not StageLayout.TOWER and StageLayout.arena_at and StageLayout.top_z and StageLayout.locked_z then
+
+	if StageLayout.arena_at then
 		local curArena = StageLayout.arena_at(refPos)
-		if curArena then
-			local topZ = StageLayout.top_z(curArena)
-			local lockZ = StageLayout.locked_z(curArena)
-			if type(topZ) == "number" and type(lockZ) == "number" then
-				local minZ = math.min(topZ, lockZ) + 4
-				local maxZ = math.max(topZ, lockZ) - 4
-				if minZ < maxZ and (posXZ.Z < minZ or posXZ.Z > maxZ) then
-					return false
-				end
+		if curArena ~= nil then
+			local halfW = ((StageLayout.SIZE and tonumber(StageLayout.SIZE.half_width)) or 36) - 4
+			if math.abs(posXZ.X) > halfW then
+				return false
+			end
+			if StageLayout.arena_at(Vector3.new(posXZ.X, refPos.Y, posXZ.Z)) ~= curArena then
+				return false
 			end
 		end
 	end
 	return true
-end
-
-local function clampXZToCurrentArena(posXZ: Vector3, originPos: Vector3?): Vector3
-	if StageLayout and StageLayout.COLOSSUS and SharedConfig and SharedConfig.rift and SharedConfig.colossus then
-		local center = flatVec(SharedConfig.rift.center)
-		local maxR = (tonumber(SharedConfig.colossus.arena_radius) or 84) - 6
-		local delta = posXZ - center
-		if delta.Magnitude > maxR and delta.Magnitude > 0.01 then
-			local clamped = center + delta.Unit * maxR
-			return Vector3.new(clamped.X, 0, clamped.Z)
-		end
-		return posXZ
-	end
-	local halfW = ((StageLayout and StageLayout.SIZE and tonumber(StageLayout.SIZE.half_width)) or 36) - 4
-	local cx = math.clamp(posXZ.X, -halfW, halfW)
-	local cz = posXZ.Z
-	local refPos = originPos or (getHRP() and getHRP().Position)
-	if refPos and StageLayout and not StageLayout.TOWER and StageLayout.arena_at and StageLayout.top_z and StageLayout.locked_z then
-		local curArena = StageLayout.arena_at(refPos)
-		if curArena then
-			local topZ = StageLayout.top_z(curArena)
-			local lockZ = StageLayout.locked_z(curArena)
-			if type(topZ) == "number" and type(lockZ) == "number" then
-				local minZ = math.min(topZ, lockZ) + 4
-				local maxZ = math.max(topZ, lockZ) - 4
-				if minZ < maxZ then
-					cz = math.clamp(cz, minZ, maxZ)
-				end
-			end
-		end
-	end
-	return Vector3.new(cx, 0, cz)
 end
 
 local function getHotPlates(): { { pos: Vector3, halfX: number, halfZ: number } }
@@ -645,7 +646,8 @@ local function performImmediateMultiDodge()
 		if activeDodges == 0 and not preDodgeCF then
 			preDodgeCF = hrp.CFrame
 		end
-		hrp.CFrame = CFrame.new(safePos) * hrp.CFrame.Rotation
+		local safeY = if not isGhost then (raycastGroundY(safePos.X, hrp.Position.Y, safePos.Z) or safePos.Y) else safePos.Y
+		hrp.CFrame = CFrame.new(safePos.X, safeY, safePos.Z) * hrp.CFrame.Rotation
 		hrp.AssemblyLinearVelocity = Vector3.zero
 	end
 end
@@ -661,7 +663,8 @@ local function performDodge(safePos: Vector3, holdSeconds: number)
 	end
 	activeDodges += 1
 
-	hrp.CFrame = CFrame.new(safePos) * hrp.CFrame.Rotation
+	local safeY = if not isGhost then (raycastGroundY(safePos.X, hrp.Position.Y, safePos.Z) or safePos.Y) else safePos.Y
+	hrp.CFrame = CFrame.new(safePos.X, safeY, safePos.Z) * hrp.CFrame.Rotation
 	hrp.AssemblyLinearVelocity = Vector3.zero
 
 	task.wait(holdSeconds)
@@ -2283,11 +2286,26 @@ task.spawn(function()
 
 					if threatPos then
 						local delta = hrpXZ - threatPos
-						local dir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
-						local rawTargetXZ = threatPos + dir * (threatSafeDist + 3)
-						local safeXZ = clampXZToCurrentArena(rawTargetXZ, hrp.Position)
-						hrp.CFrame = CFrame.new(safeXZ.X, hrp.Position.Y, safeXZ.Z) * hrp.CFrame.Rotation
-						hrp.AssemblyLinearVelocity = Vector3.zero
+						local baseDir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
+						local stepDist = threatSafeDist + 3
+						local chosenXZ: Vector3? = nil
+						local angles = { 0, 45, -45, 90, -90, 135, -135, 180 }
+						for _, deg in ipairs(angles) do
+							local rad = math.rad(deg)
+							local c = math.cos(rad)
+							local s = math.sin(rad)
+							local dir = Vector3.new(baseDir.X * c - baseDir.Z * s, 0, baseDir.X * s + baseDir.Z * c)
+							local candXZ = threatPos + dir * stepDist
+							if not isPointUnsafe(candXZ, dodgeMargin, nil, hrp.Position) then
+								chosenXZ = candXZ
+								break
+							end
+						end
+						if chosenXZ then
+							local safeY = if not isGhost then (raycastGroundY(chosenXZ.X, hrp.Position.Y, chosenXZ.Z) or hrp.Position.Y) else hrp.Position.Y
+							hrp.CFrame = CFrame.new(chosenXZ.X, safeY, chosenXZ.Z) * hrp.CFrame.Rotation
+							hrp.AssemblyLinearVelocity = Vector3.zero
+						end
 					end
 				end
 			end
