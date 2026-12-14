@@ -126,7 +126,6 @@ local autoClaimIndex = false
 local autoRollTrait = false
 local targetTraitTier = "Legendary"
 local targetTraitName = "Any"
-local promoCodeInput = ""
 
 -- Passes & Exploits
 local unlockPassesActive = false
@@ -1261,38 +1260,83 @@ PassSec:AddButton({
 	end,
 })
 
+local KNOWN_PROMO_CODES = {
+	{ code = "THEWORLDHIGH", desc = "300 Coins + 2x Power (20m)" },
+	{ code = "UPDATE2", desc = "150 Coins + 2x Power (15m)" },
+	{ code = "Release", desc = "100 Wins" },
+}
+
+local function formatPromoResult(res: any): string
+	if type(res) == "table" then
+		if res.ok == false then
+			return tostring(res.err or res.reason or "Rejected")
+		end
+		if type(res.rewards) == "table" then
+			local parts: { string } = {}
+			for _, rw in ipairs(res.rewards) do
+				if type(rw) == "table" then
+					table.insert(parts, tostring(rw.Count or rw.Amount or "") .. " " .. tostring(rw.Kind or rw.Arrow or rw.Potion or ""))
+				end
+			end
+			if #parts > 0 then
+				return table.concat(parts, ", ")
+			end
+		end
+		return "Активирован!"
+	end
+	return tostring(res)
+end
+
+local function redeemSingleCode(code: string, desc: string?)
+	local promoRemote = Remotes:FindFirstChild("PromoCode")
+	if not promoRemote then
+		Window:Notify({ Title = "Promo Codes", Text = "PromoCode remote не найден", Type = "error" })
+		return
+	end
+	task.spawn(function()
+		local ok, res = pcall(function()
+			return promoRemote:InvokeServer(code)
+		end)
+		local msg = if ok then formatPromoResult(res) else "Ошибка отправки"
+		Window:Notify({
+			Title = code,
+			Text = msg .. (if desc then (" · " .. desc) else ""),
+			Type = if ok and (type(res) ~= "table" or res.ok ~= false) then "success" else "info",
+		})
+	end)
+end
+
 local PromoSec = ExpLeft:CreateSection({ Name = "Promo Codes", Icon = "ticket", Collapsible = true })
 
-PromoSec:AddTextbox({
-	Name = "Promo Code",
-	Placeholder = "Введи код...",
-	Callback = function(val)
-		promoCodeInput = tostring(val or "")
+PromoSec:AddButton({
+	Name = "Redeem All Available Codes",
+	Description = "Активирует все доступные промокоды по очереди",
+	Callback = function()
+		local promoRemote = Remotes:FindFirstChild("PromoCode")
+		if not promoRemote then
+			return
+		end
+		task.spawn(function()
+			Window:Notify({ Title = "Promo Codes", Text = "Активация " .. #KNOWN_PROMO_CODES .. " промокодов...", Type = "info" })
+			for i, entry in ipairs(KNOWN_PROMO_CODES) do
+				redeemSingleCode(entry.code, entry.desc)
+				if i < #KNOWN_PROMO_CODES then
+					task.wait(1.1)
+				end
+			end
+		end)
 	end,
 })
 
-PromoSec:AddButton({
-	Name = "Redeem Code",
-	Callback = function()
-		local code = string.gsub(promoCodeInput, "^%s*(.-)%s*$", "%1")
-		if #code == 0 then
-			return
-		end
-		local promoRemote = Remotes:FindFirstChild("PromoCode")
-		if promoRemote then
-			task.spawn(function()
-				local ok, res = pcall(function()
-					return promoRemote:InvokeServer(code)
-				end)
-				Window:Notify({
-					Title = "Promo Code",
-					Text = ok and tostring(res) or "Ошибка отправки",
-					Type = ok and "info" or "error",
-				})
-			end)
-		end
-	end,
-})
+for _, entry in ipairs(KNOWN_PROMO_CODES) do
+	PromoSec:AddButton({
+		Name = "Redeem: " .. entry.code,
+		Description = "Даёт: " .. entry.desc,
+		Callback = function()
+			redeemSingleCode(entry.code, entry.desc)
+		end,
+	})
+end
 
 local TraitOptions: { string } = { "Any" }
 if TraitConfig and type(TraitConfig.TRAITS) == "table" then
