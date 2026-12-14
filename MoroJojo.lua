@@ -122,6 +122,7 @@ local selectedSellRarities: { [string]: boolean } = {}
 local isBankingOrPickingUp = false
 local autoHatchEgg = false
 local autoEquipBestPets = false
+local autoGoldenPets = false
 local selectedEggName = "Starter Egg"
 local hatchCount = 1
 local autoOpenBossChests = false
@@ -1685,6 +1686,44 @@ EggsSec:AddButton({
 	end,
 })
 
+local function goldenAllPetsOnce()
+	local petsRemote = Remotes:FindFirstChild("Pets")
+	local owned = PlayerState and PlayerState.Data and PlayerState.Data.Pets and PlayerState.Data.Pets.Owned
+	if not petsRemote or type(owned) ~= "table" then
+		return
+	end
+	local needs = (PetConfig and tonumber(PetConfig.GOLDEN_NEEDS)) or 5
+	for uid, info in pairs(owned) do
+		if type(uid) == "string" and not uid:find("@") and type(info) == "table" then
+			local copies = tonumber(info.Copies) or 0
+			if copies >= (needs - 1) then
+				pcall(function()
+					petsRemote:InvokeServer("Golden", uid)
+				end)
+			end
+		end
+	end
+end
+
+EggsSec:AddToggle({
+	Name = "Auto Golden Pets",
+	Description = "Автоматически превращает питомцев в Golden при накоплении копий (5/5)",
+	Default = false,
+	Callback = function(state)
+		autoGoldenPets = state
+		if state then
+			task.spawn(goldenAllPetsOnce)
+		end
+	end,
+})
+
+EggsSec:AddButton({
+	Name = "Make Golden Now",
+	Callback = function()
+		task.spawn(goldenAllPetsOnce)
+	end,
+})
+
 local function buyPotionsOnce()
 	local buyRemote = Remotes:FindFirstChild("BuyPotion")
 	if not buyRemote or not PotionConfig then
@@ -1999,6 +2038,26 @@ MoveSec:AddButton({
 	end,
 })
 
+MoveSec:AddButton({
+	Name = "TP to Spawn",
+	Description = "Телепорт на спавн (BaseSpawn / World2Spawn)",
+	Callback = function()
+		local hrp = getHRP()
+		if not hrp then
+			return
+		end
+		local baseCF = if hrp.Position.X > 1500 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+		if typeof(baseCF) ~= "CFrame" then
+			baseCF = LocalPlayer:GetAttribute("BaseSpawn")
+		end
+		if typeof(baseCF) ~= "CFrame" then
+			baseCF = CFrame.new(0, 5, 0)
+		end
+		hrp.CFrame = baseCF + Vector3.new(0, 3, 0)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end,
+})
+
 MoveSec:AddToggle({
 	Name = "Custom WalkSpeed",
 	Default = false,
@@ -2273,6 +2332,9 @@ task.spawn(function()
 		end
 		if autoUsePotions then
 			usePotionsOnce()
+		end
+		if autoGoldenPets then
+			goldenAllPetsOnce()
 		end
 		if autoSellOres then
 			sellSelectedRarityOres()
