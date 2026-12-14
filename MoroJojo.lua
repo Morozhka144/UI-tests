@@ -1,0 +1,1005 @@
+-- MoroElite: Stand Simulator Hub (M1/Skills, Dodge, Training, Passes, Teleports & Ghost)
+-- Загружает библиотеку MoroElite (GitHub + локальный кэш)
+
+local function LoadMoroElite()
+	local cache = "MoroElite.lua"
+	local url = "https://raw.githubusercontent.com/Morozhka144/GUI2222/main/MoroElite.lua"
+
+	local okHttp, content = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if okHttp and type(content) == "string" and #content > 100 then
+		if writefile then
+			pcall(writefile, cache, content)
+		end
+		local fn, err = loadstring(content)
+		if fn then
+			local okLib, lib = pcall(fn)
+			if okLib and lib then
+				return lib
+			end
+		else
+			warn("[MoroElite] Compile error: " .. tostring(err))
+		end
+	end
+
+	if isfile and isfile(cache) and readfile then
+		local fn, err = loadstring(readfile(cache))
+		if fn then
+			local okLib, lib = pcall(fn)
+			if okLib and lib then
+				return lib
+			end
+		else
+			warn("[MoroElite] Cache compile error: " .. tostring(err))
+		end
+	end
+
+	return nil
+end
+
+local Library = LoadMoroElite()
+if not Library then
+	warn("[MoroElite] Не удалось загрузить библиотеку MoroElite!")
+	return
+end
+
+if _G.__MoroJojoHubCleanup then
+	pcall(_G.__MoroJojoHubCleanup)
+end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Модули игры
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Client = ReplicatedStorage:WaitForChild("Client")
+
+local PlayerState = require(Client.Core.PlayerState)
+local PredictedCast = require(Client.Core.PredictedCast)
+local EnemyUI = require(Client.UI.World.EnemyUI)
+local QuestsUI = require(Client.UI.V2.QuestsUI)
+local StandDecks = require(Shared.Combat.StandDecks)
+local TrainingConfig = require(Shared.Config.TrainingConfig)
+local TeleportConfig = require(Shared.Config.TeleportConfig)
+local ShopConfig = require(Shared.Config.ShopConfig)
+
+-- Состояние
+local running = true
+local extraConnections: { RBXScriptConnection } = {}
+local telegraphConn: RBXScriptConnection? = nil
+
+-- Combat
+local autoM1Enabled = false
+local autoSkillsEnabled = false
+local attackTargets: { [string]: boolean } = {
+	["Regular Mobs"] = true,
+	["Bosses"] = true,
+}
+local attackSpeedLevel = 7
+local attackRange = 65
+local autoTPToEnemy = false
+
+-- Dodge
+local autoDodge = false
+local autoDodgeMelee = false
+local returnAfterDodge = true
+local dodgeMargin = 5
+local activeHazards: { { pos: Vector3, radius: number, expiresAt: number } } = {}
+local preDodgeCF: CFrame? = nil
+local activeDodges = 0
+
+-- Farm & Progression
+local autoTPBestTrain = false
+local autoRebirth = false
+local autoClaimQuests = false
+local autoClaimDaily = false
+local autoCollectOffline = false
+local autoEquipBest = false
+local autoFuseAll = false
+
+-- Passes & Exploits
+local unlockPassesActive = false
+
+-- Movement & Ghost
+local customSpeedEnabled = false
+local customSpeedValue = 45
+local infiniteJumpEnabled = false
+local isGhost = false
+local ghostDepth = 10
+local ghostConn: RBXScriptConnection? = nil
+local ghostPlatform: Part? = nil
+local fakeCamPart: Part? = nil
+
+-- Утилиты
+local function getHRP(): BasePart?
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+end
+
+local function flatVec(v: Vector3): Vector3
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function raycastGroundY(x: number, refY: number, z: number): number?
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	if LocalPlayer.Character then
+		table.insert(ignore, LocalPlayer.Character)
+	end
+	local enemies = workspace:FindFirstChild("Enemies")
+	if enemies then
+		table.insert(ignore, enemies)
+	end
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+
+	local hit = workspace:Raycast(Vector3.new(x, refY + 40, z), Vector3.new(0, -120, 0), params)
+	if hit and hit.Instance then
+		return hit.Position.Y + 3.2
+	end
+	return nil
+end
+
+local function getEquippedStand(): string?
+	local data = PlayerState and PlayerState.Data
+	if data and type(data.Equipped) == "table" and type(data.Equipped[1]) == "string" then
+		return data.Equipped[1]
+	end
+	local attr = LocalPlayer:GetAttribute("EquippedStand")
+	if type(attr) == "string" and #attr > 0 then
+		return attr
+	end
+	return nil
+end
+
+local function getFilteredEnemies(origin: Vector3, maxDist: number): { any }
+	local out: { any } = {}
+	if not (EnemyUI and EnemyUI.Near) then
+		return out
+	end
+	local ok, near = pcall(EnemyUI.Near, origin, maxDist)
+	if not ok or type(near) ~= "table" then
+		return out
+	end
+	for _, e in ipairs(near) do
+		local model = e.Model
+		if model and model.Parent and model:GetAttribute("Dead") ~= true and model:GetAttribute("DeadLocal") ~= true then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health > 0 then
+				local isBoss = model:GetAttribute("Boss") == true
+				if (isBoss and attackTargets["Bosses"]) or (not isBoss and attackTargets["Regular Mobs"]) then
+					table.insert(out, e)
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- ===================================================================== --
+--                              AUTO DODGE                               --
+-- ===================================================================== --
+local function pruneHazards()
+	local now = os.clock()
+	for i = #activeHazards, 1, -1 do
+		if now >= activeHazards[i].expiresAt then
+			table.remove(activeHazards, i)
+		end
+	end
+end
+
+local function isPointUnsafe(posXZ: Vector3, margin: number, refY: number): boolean
+	if not isGhost and raycastGroundY(posXZ.X, refY, posXZ.Z) == nil then
+		return true
+	end
+	for _, h in ipairs(activeHazards) do
+		if (posXZ - h.pos).Magnitude <= (h.radius + margin) then
+			return true
+		end
+	end
+	return false
+end
+
+local function findBestSafeSpot(hrpPos: Vector3): Vector3?
+	pruneHazards()
+	local hrpXZ = flatVec(hrpPos)
+	if not isPointUnsafe(hrpXZ, dodgeMargin, hrpPos.Y) then
+		return nil
+	end
+	local radii = { 8, 14, 22, 30, 40, 52 }
+	local steps = 16
+	for _, r in ipairs(radii) do
+		for i = 0, steps - 1 do
+			local ang = (i / steps) * math.pi * 2
+			local candXZ = hrpXZ + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+			if not isPointUnsafe(candXZ, dodgeMargin, hrpPos.Y) then
+				local safeY = if not isGhost then (raycastGroundY(candXZ.X, hrpPos.Y, candXZ.Z) or hrpPos.Y) else hrpPos.Y
+				return Vector3.new(candXZ.X, safeY, candXZ.Z)
+			end
+		end
+	end
+	return nil
+end
+
+local function performDodgeStep()
+	local hrp = getHRP()
+	if not hrp then
+		return
+	end
+	local safePos = findBestSafeSpot(hrp.Position)
+	if safePos then
+		if activeDodges == 0 and not preDodgeCF then
+			preDodgeCF = hrp.CFrame
+		end
+		hrp.CFrame = CFrame.new(safePos) * hrp.CFrame.Rotation
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end
+end
+
+local function extractVec3(val: any): Vector3?
+	if typeof(val) == "Vector3" then
+		return val
+	elseif typeof(val) == "CFrame" then
+		return val.Position
+	elseif typeof(val) == "Instance" then
+		if val:IsA("BasePart") then
+			return val.Position
+		elseif val:IsA("Model") then
+			local pp = val.PrimaryPart or val:FindFirstChild("HumanoidRootPart")
+			if pp and pp:IsA("BasePart") then
+				return pp.Position
+			end
+		end
+	elseif type(val) == "table" then
+		if typeof(val.Position) == "Vector3" then
+			return val.Position
+		elseif typeof(val.Center) == "Vector3" then
+			return val.Center
+		elseif typeof(val.At) == "Vector3" then
+			return val.At
+		end
+	end
+	return nil
+end
+
+if Remotes:FindFirstChild("EnemyTelegraph") then
+	telegraphConn = Remotes.EnemyTelegraph.OnClientEvent:Connect(function(a1, a2, a3, a4)
+		if not running or not autoDodge then
+			return
+		end
+		local pos = extractVec3(a2) or extractVec3(a1) or extractVec3(a3)
+		if not pos then
+			return
+		end
+		local radius = 12
+		local duration = 1.2
+		if type(a3) == "number" then
+			radius = math.max(a3, 4)
+		elseif type(a2) == "table" and type(a2.Radius) == "number" then
+			radius = math.max(a2.Radius, 4)
+		end
+		if type(a4) == "number" then
+			duration = math.clamp(a4, 0.4, 5)
+		elseif type(a2) == "table" and type(a2.Duration) == "number" then
+			duration = math.clamp(a2.Duration, 0.4, 5)
+		end
+		table.insert(activeHazards, {
+			pos = flatVec(pos),
+			radius = radius,
+			expiresAt = os.clock() + duration + 0.2,
+		})
+		performDodgeStep()
+	end)
+end
+
+-- ===================================================================== --
+--                          PASSES & TELEPORTS                           --
+-- ===================================================================== --
+local ALL_PASS_IDS = {
+	"VIP",
+	"DoubleDamage",
+	"DoubleLuck",
+	"BossLoot",
+	"GoldenBag",
+	"DiamondBag",
+	"DoubleSell",
+	"SellAnywhere",
+}
+
+local function applyClientPasses(enable: boolean)
+	local data = PlayerState and PlayerState.Data
+	if data then
+		if type(data.Passes) ~= "table" then
+			data.Passes = {}
+		end
+		if type(data.AdminPassOverrides) ~= "table" then
+			data.AdminPassOverrides = {}
+		end
+		for _, pid in ipairs(ALL_PASS_IDS) do
+			data.Passes[pid] = if enable then true else nil
+			data.AdminPassOverrides[pid] = if enable then true else nil
+		end
+	end
+	for _, pid in ipairs(ALL_PASS_IDS) do
+		LocalPlayer:SetAttribute(pid, if enable then true else nil)
+	end
+	LocalPlayer:SetAttribute("ForgeSkip", enable)
+	LocalPlayer:SetAttribute("PetPasses", if enable then "AutoEquip,AutoDelete,ExtraSlots,SuperLuck" else "")
+end
+
+local function tpToBestTrainingStation(): boolean
+	local hrp = getHRP()
+	if not hrp or not TrainingConfig or not TrainingConfig.StationsFolder then
+		return false
+	end
+	local folder = TrainingConfig.StationsFolder()
+	if not folder then
+		return false
+	end
+	local rebirths = (PlayerState and PlayerState.Data and tonumber(PlayerState.Data.Rebirths)) or 0
+	local bestPart: Instance? = nil
+	local bestMult = -1
+
+	for _, st in ipairs(folder:GetChildren()) do
+		local paid = st:GetAttribute("PaidBag")
+		local mult = tonumber(st:GetAttribute("Multiplier")) or 0
+		local unlocked = false
+		if paid then
+			local passes = PlayerState and PlayerState.Data and PlayerState.Data.Passes
+			unlocked = type(passes) == "table" and passes[paid] == true
+			if unlocked and TrainingConfig.PaidBags and TrainingConfig.PaidBags[paid] then
+				mult = 999999 + (TrainingConfig.PaidBags[paid].Multiplier or 1)
+			end
+		elseif mult > 0 and TrainingConfig.RequiredRebirths then
+			local req = TrainingConfig.RequiredRebirths(mult)
+			if type(req) == "number" and rebirths >= req then
+				unlocked = true
+			end
+		end
+		if unlocked and mult > bestMult then
+			bestMult = mult
+			bestPart = st
+		end
+	end
+
+	if bestPart then
+		local pos: Vector3? = nil
+		if bestPart:IsA("BasePart") then
+			pos = bestPart.Position
+		elseif bestPart:IsA("Model") then
+			pos = bestPart:GetPivot().Position
+		end
+		if pos then
+			hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			return true
+		end
+	end
+	return false
+end
+
+-- ===================================================================== --
+--                              GHOST MODE                               --
+-- ===================================================================== --
+local function disableGhost()
+	isGhost = false
+	if ghostConn then
+		ghostConn:Disconnect()
+		ghostConn = nil
+	end
+	if ghostPlatform then
+		ghostPlatform:Destroy()
+		ghostPlatform = nil
+	end
+	if fakeCamPart then
+		fakeCamPart:Destroy()
+		fakeCamPart = nil
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if Camera and hum then
+		Camera.CameraSubject = hum
+	end
+	if char then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+				part.CanCollide = true
+			end
+		end
+		local hrp = getHRP()
+		if hrp then
+			hrp.CFrame = hrp.CFrame + Vector3.new(0, ghostDepth + 2, 0)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+	end
+end
+
+local function enableGhost()
+	local hrp = getHRP()
+	if not hrp then
+		return
+	end
+	isGhost = true
+
+	ghostPlatform = Instance.new("Part")
+	ghostPlatform.Name = "MoroGhostFloor"
+	ghostPlatform.Size = Vector3.new(30, 2, 30)
+	ghostPlatform.Anchored = true
+	ghostPlatform.Transparency = 1
+	ghostPlatform.CanCollide = true
+	ghostPlatform.Parent = workspace
+
+	fakeCamPart = Instance.new("Part")
+	fakeCamPart.Name = "MoroGhostCam"
+	fakeCamPart.Size = Vector3.new(1, 1, 1)
+	fakeCamPart.Anchored = true
+	fakeCamPart.CanCollide = false
+	fakeCamPart.Transparency = 1
+	fakeCamPart.Parent = workspace
+
+	hrp.CFrame = hrp.CFrame - Vector3.new(0, ghostDepth, 0)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+
+	ghostConn = RunService.Heartbeat:Connect(function()
+		if not running or not isGhost then
+			return
+		end
+		local char = LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then
+			return
+		end
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and part.CanCollide then
+				part.CanCollide = false
+			end
+		end
+		if ghostPlatform then
+			ghostPlatform.CFrame = CFrame.new(root.Position.X, root.Position.Y - 4, root.Position.Z)
+		end
+		if fakeCamPart and Camera then
+			fakeCamPart.CFrame = CFrame.new(root.Position + Vector3.new(0, ghostDepth + 2, 0))
+			if Camera.CameraSubject ~= fakeCamPart then
+				Camera.CameraSubject = fakeCamPart
+			end
+		end
+	end)
+end
+
+-- ===================================================================== --
+--                                  UI                                   --
+-- ===================================================================== --
+local Window = Library:CreateWindow({
+	Name = "MoroElite",
+	Subtitle = "Stand Simulator · M1, Dodge & Passes",
+	Theme = "Crimson",
+})
+
+local CombatTab = Window:CreateTab({ Name = "Combat & Dodge", Icon = "swords" })
+local FarmTab = Window:CreateTab({ Name = "Farm & Rewards", Icon = "zap" })
+local ExploitsTab = Window:CreateTab({ Name = "Passes & Misc", Icon = "shield" })
+
+-- Tab 1: Combat & Dodge
+local CombatLeft = CombatTab:Column("left")
+local CombatRight = CombatTab:Column("right")
+
+local AttackSec = CombatLeft:CreateSection({ Name = "Auto Attack (M1 & Skills)", Icon = "swords", Collapsible = true })
+
+AttackSec:AddToggle({
+	Name = "Auto M1 Attack",
+	Description = "Автоматически бьёт ближайших врагов базовой атакой стенда",
+	Default = false,
+	Callback = function(state)
+		autoM1Enabled = state
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "Auto Use Skills (1, 2, 3)",
+	Description = "Автоматически прожимает способности стенда 1, 2 и 3",
+	Default = false,
+	Callback = function(state)
+		autoSkillsEnabled = state
+	end,
+})
+
+AttackSec:AddMultiDropdown({
+	Name = "Attack Targets",
+	Options = { "Regular Mobs", "Bosses" },
+	Max = 2,
+	Callback = function(selectedList)
+		table.clear(attackTargets)
+		for _, t in ipairs(selectedList) do
+			attackTargets[t] = true
+		end
+	end,
+})
+
+AttackSec:AddSlider({
+	Name = "Attack Speed",
+	Min = 1,
+	Max = 10,
+	Default = 7,
+	Suffix = " lvl",
+	Callback = function(val)
+		attackSpeedLevel = math.clamp(math.round(tonumber(val) or 7), 1, 10)
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "Auto TP to Nearest Enemy",
+	Description = "Подлетает к ближайшему врагу на дистанцию удара",
+	Default = false,
+	Callback = function(state)
+		autoTPToEnemy = state
+	end,
+})
+
+local DodgeSec = CombatRight:CreateSection({ Name = "Auto Dodge", Icon = "shield", Collapsible = true })
+
+DodgeSec:AddToggle({
+	Name = "Auto Dodge Telegraphs",
+	Description = "Уклоняется от красных зон боссов (EnemyTelegraph)",
+	Default = false,
+	Callback = function(state)
+		autoDodge = state
+		if not state then
+			table.clear(activeHazards)
+			preDodgeCF = nil
+		end
+	end,
+})
+
+DodgeSec:AddToggle({
+	Name = "Auto Dodge Melee (Keep-Away)",
+	Description = "Держит дистанцию от врагов в ближнем бою",
+	Default = false,
+	Callback = function(state)
+		autoDodgeMelee = state
+	end,
+})
+
+DodgeSec:AddToggle({
+	Name = "Return After Dodge",
+	Default = true,
+	Callback = function(state)
+		returnAfterDodge = state
+	end,
+})
+
+DodgeSec:AddSlider({
+	Name = "Dodge Safe Margin",
+	Min = 2,
+	Max = 20,
+	Default = 5,
+	Suffix = " studs",
+	Callback = function(val)
+		dodgeMargin = tonumber(val) or 5
+	end,
+})
+
+-- Tab 2: Farm & Rewards
+local FarmLeft = FarmTab:Column("left")
+local FarmRight = FarmTab:Column("right")
+
+local TrainSec = FarmLeft:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
+
+TrainSec:AddToggle({
+	Name = "Auto TP Best Training Bag",
+	Description = "Автоматически ставит на лучшую открытую грушу",
+	Default = false,
+	Callback = function(state)
+		autoTPBestTrain = state
+		if state then
+			tpToBestTrainingStation()
+		end
+	end,
+})
+
+TrainSec:AddButton({
+	Name = "TP to Best Training Bag Now",
+	Callback = function()
+		if tpToBestTrainingStation() then
+			Window:Notify({ Title = "Training", Text = "Телепорт на лучшую грушу выполнен", Type = "success" })
+		else
+			Window:Notify({ Title = "Training", Text = "Не удалось найти грушу", Type = "warning" })
+		end
+	end,
+})
+
+TrainSec:AddToggle({
+	Name = "Auto Rebirth",
+	Default = false,
+	Callback = function(state)
+		autoRebirth = state
+	end,
+})
+
+local RewardsSec = FarmRight:CreateSection({ Name = "Quests, Daily & Gear", Icon = "gift", Collapsible = true })
+
+RewardsSec:AddToggle({
+	Name = "Auto Claim Quests",
+	Description = "Автоматически забирает выполненные квесты",
+	Default = false,
+	Callback = function(state)
+		autoClaimQuests = state
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Claim Daily",
+	Default = false,
+	Callback = function(state)
+		autoClaimDaily = state
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Collect Offline Power",
+	Default = false,
+	Callback = function(state)
+		autoCollectOffline = state
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Equip Best",
+	Default = false,
+	Callback = function(state)
+		autoEquipBest = state
+	end,
+})
+
+RewardsSec:AddToggle({
+	Name = "Auto Fuse All",
+	Default = false,
+	Callback = function(state)
+		autoFuseAll = state
+	end,
+})
+
+RewardsSec:AddButton({
+	Name = "Sell All Ores Now",
+	Callback = function()
+		if Remotes:FindFirstChild("SellAll") then
+			task.spawn(function()
+				pcall(function()
+					Remotes.SellAll:InvokeServer()
+				end)
+			end)
+		end
+	end,
+})
+
+-- Tab 3: Passes & Misc
+local ExpLeft = ExploitsTab:Column("left")
+local ExpRight = ExploitsTab:Column("right")
+
+local PassSec = ExpLeft:CreateSection({ Name = "Gamepasses & Donations", Icon = "crown", Collapsible = true })
+
+PassSec:AddToggle({
+	Name = "Unlock All Passes (Client)",
+	Description = "Разблокирует VIP, GoldenBag, DiamondBag, DoubleDamage/Luck/Sell, SellAnywhere, ForgeSkip и PetPasses",
+	Default = false,
+	Callback = function(state)
+		unlockPassesActive = state
+		applyClientPasses(state)
+		Window:Notify({
+			Title = "Passes",
+			Text = if state then "Все пассы активированы на клиенте" else "Пассы сброшены",
+			Type = if state then "success" else "info",
+		})
+	end,
+})
+
+PassSec:AddButton({
+	Name = "Claim Group Gift",
+	Callback = function()
+		if Remotes:FindFirstChild("GroupGift") then
+			task.spawn(function()
+				pcall(function()
+					Remotes.GroupGift:InvokeServer()
+				end)
+			end)
+		end
+	end,
+})
+
+local ZoneList: { string } = {}
+local ZoneByName: { [string]: string } = {}
+for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
+	table.insert(ZoneList, z.Name)
+	ZoneByName[z.Name] = z.Area
+end
+local selectedZoneName = ZoneList[1] or "Park Outskirts"
+
+local MoveSec = ExpRight:CreateSection({ Name = "Movement, Teleports & Ghost", Icon = "ghost", Collapsible = true })
+
+MoveSec:AddDropdown({
+	Name = "Zone Teleport",
+	Options = ZoneList,
+	Default = selectedZoneName,
+	Callback = function(val)
+		selectedZoneName = val
+	end,
+})
+
+MoveSec:AddButton({
+	Name = "Teleport to Selected Zone",
+	Callback = function()
+		local areaKey = ZoneByName[selectedZoneName]
+		local hrp = getHRP()
+		if areaKey and hrp and TeleportConfig.Pad then
+			local pad = TeleportConfig.Pad(areaKey)
+			if pad then
+				local pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+				hrp.CFrame = CFrame.new(pPos + Vector3.new(0, 4, 0))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				return
+			end
+		end
+		Window:Notify({ Title = "Teleport", Text = "Точка зоны не найдена", Type = "warning" })
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Custom WalkSpeed",
+	Default = false,
+	Callback = function(state)
+		customSpeedEnabled = state
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and not state then
+			hum.WalkSpeed = 16
+		end
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "WalkSpeed",
+	Min = 16,
+	Max = 180,
+	Default = 45,
+	Suffix = " ws",
+	Callback = function(val)
+		customSpeedValue = tonumber(val) or 45
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Infinite Jump",
+	Default = false,
+	Callback = function(state)
+		infiniteJumpEnabled = state
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Ghost Mode (Underground)",
+	Description = "Опускает персонажа под землю, камера остаётся сверху",
+	Default = false,
+	Callback = function(state)
+		if state then
+			enableGhost()
+		else
+			disableGhost()
+		end
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "Ghost Depth",
+	Min = 4,
+	Max = 30,
+	Default = 10,
+	Suffix = " studs",
+	Callback = function(val)
+		ghostDepth = tonumber(val) or 10
+	end,
+})
+
+-- ===================================================================== --
+--                              LOOPS                                    --
+-- ===================================================================== --
+
+-- Auto M1 & Skills
+task.spawn(function()
+	local useAbility = Remotes:FindFirstChild("UseAbility")
+	while running do
+		if (autoM1Enabled or autoSkillsEnabled or autoTPToEnemy) and useAbility then
+			local hrp = getHRP()
+			local standId = getEquippedStand()
+			if hrp and standId then
+				local enemies = getFilteredEnemies(hrp.Position, if autoTPToEnemy then 400 else attackRange)
+				local target = enemies[1]
+				if target and target.Position then
+					if autoTPToEnemy and target.Distance and target.Distance > 14 then
+						local dir = flatVec(hrp.Position - target.Position)
+						local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
+						local dest = target.Position + u * 8
+						local sy = if not isGhost then (raycastGroundY(dest.X, target.Position.Y, dest.Z) or target.Position.Y) else (target.Position.Y - ghostDepth)
+						hrp.CFrame = CFrame.lookAt(Vector3.new(dest.X, sy, dest.Z), Vector3.new(target.Position.X, sy, target.Position.Z))
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+
+					local deck = StandDecks and StandDecks[standId]
+					if deck then
+						if autoM1Enabled and deck.Primary then
+							pcall(function()
+								useAbility:FireServer(standId, deck.Primary, target.Position, true, PredictedCast.NextCastId())
+							end)
+						end
+						if autoSkillsEnabled then
+							for slot = 1, 3 do
+								local move = deck[slot]
+								if move and move.Id then
+									pcall(function()
+										useAbility:FireServer(standId, move.Id, target.Position, true, PredictedCast.NextCastId())
+									end)
+								end
+							end
+						end
+					end
+				end
+			end
+			task.wait(math.max(0.05, 0.52 - attackSpeedLevel * 0.05))
+		else
+			task.wait(0.25)
+		end
+	end
+end)
+
+-- Auto Dodge Loop & Melee Keep-Away
+task.spawn(function()
+	while running do
+		if autoDodge or autoDodgeMelee then
+			local hrp = getHRP()
+			if hrp then
+				if autoDodge then
+					pruneHazards()
+					if #activeHazards > 0 then
+						performDodgeStep()
+					elseif preDodgeCF and returnAfterDodge and not isPointUnsafe(flatVec(preDodgeCF.Position), dodgeMargin, preDodgeCF.Position.Y) then
+						hrp.CFrame = preDodgeCF
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						preDodgeCF = nil
+					end
+				end
+				if autoDodgeMelee then
+					local enemies = getFilteredEnemies(hrp.Position, 20)
+					local e = enemies[1]
+					if e and e.Position then
+						local hrpXZ = flatVec(hrp.Position)
+						local eXZ = flatVec(e.Position)
+						local delta = hrpXZ - eXZ
+						local safeDist = (e.Radius or 2) + 6 + dodgeMargin
+						if delta.Magnitude < safeDist then
+							local dir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
+							local candXZ = eXZ + dir * (safeDist + 2)
+							if not isPointUnsafe(candXZ, dodgeMargin, hrp.Position.Y) then
+								local sy = if not isGhost then (raycastGroundY(candXZ.X, hrp.Position.Y, candXZ.Z) or hrp.Position.Y) else hrp.Position.Y
+								hrp.CFrame = CFrame.new(candXZ.X, sy, candXZ.Z) * hrp.CFrame.Rotation
+								hrp.AssemblyLinearVelocity = Vector3.zero
+							end
+						end
+					end
+				end
+			end
+			task.wait(0.06)
+		else
+			task.wait(0.25)
+		end
+	end
+end)
+
+-- Farm & Rewards Loops
+task.spawn(function()
+	while running do
+		if autoRebirth and Remotes:FindFirstChild("Rebirth") then
+			pcall(function()
+				Remotes.Rebirth:InvokeServer()
+			end)
+			if autoTPBestTrain then
+				task.wait(0.4)
+				tpToBestTrainingStation()
+			end
+		end
+		if autoClaimQuests and Remotes:FindFirstChild("ClaimQuest") and QuestsUI and QuestsUI.Rows and PlayerState.Data then
+			local ok, rows = pcall(QuestsUI.Rows, PlayerState.Data)
+			if ok and type(rows) == "table" then
+				for _, r in ipairs(rows) do
+					if r.ready and r.slotIndex then
+						pcall(function()
+							Remotes.ClaimQuest:InvokeServer(r.slotIndex)
+						end)
+					end
+				end
+			end
+		end
+		if autoClaimDaily and Remotes:FindFirstChild("DailyClaim") then
+			pcall(function()
+				Remotes.DailyClaim:InvokeServer()
+			end)
+		end
+		if autoCollectOffline then
+			if Remotes:FindFirstChild("OfflinePowerCollect") then
+				pcall(function()
+					Remotes.OfflinePowerCollect:InvokeServer()
+				end)
+			end
+			if Remotes:FindFirstChild("OfflineCollect") then
+				pcall(function()
+					Remotes.OfflineCollect:InvokeServer()
+				end)
+			end
+		end
+		if autoEquipBest and Remotes:FindFirstChild("EquipBest") then
+			pcall(function()
+				Remotes.EquipBest:InvokeServer()
+			end)
+		end
+		if autoFuseAll and Remotes:FindFirstChild("FuseAll") then
+			pcall(function()
+				Remotes.FuseAll:InvokeServer()
+			end)
+		end
+		if unlockPassesActive then
+			applyClientPasses(true)
+		end
+		task.wait(1.5)
+	end
+end)
+
+-- Movement Connections
+table.insert(extraConnections, RunService.Heartbeat:Connect(function()
+	if not running or not customSpeedEnabled then
+		return
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.WalkSpeed ~= customSpeedValue then
+		hum.WalkSpeed = customSpeedValue
+	end
+end))
+
+table.insert(extraConnections, UserInputService.JumpRequest:Connect(function()
+	if not running or not infiniteJumpEnabled then
+		return
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end))
+
+-- Cleanup при перезапуске
+_G.__MoroJojoHubCleanup = function()
+	running = false
+	if isGhost then
+		disableGhost()
+	end
+	if telegraphConn then
+		telegraphConn:Disconnect()
+		telegraphConn = nil
+	end
+	for _, conn in ipairs(extraConnections) do
+		pcall(function()
+			conn:Disconnect()
+		end)
+	end
+	table.clear(extraConnections)
+end
+
+Window:Notify({
+	Title = "MoroElite",
+	Text = "Stand Simulator Hub загружен!",
+	Type = "success",
+})
