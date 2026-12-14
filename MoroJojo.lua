@@ -74,6 +74,8 @@ local OreDropConfig = require(Shared.Config.OreDropConfig)
 local CarryConfig = require(Shared.Config.CarryConfig)
 local TraitConfig = require(Shared.Config.TraitConfig)
 local PetConfig = require(Shared.Config.PetConfig)
+local PotionConfig = require(Shared.Config.PotionConfig)
+local ArmorConfig = require(Shared.Config.ArmorConfig)
 
 -- Состояние
 local running = true
@@ -133,6 +135,18 @@ local autoClaimIndex = false
 local autoRollTrait = false
 local targetTraitTier = "Legendary"
 local targetTraitName = "Any"
+local autoBuyPotions = false
+local autoUsePotions = false
+local selectedPotionTypes: { [string]: boolean } = {
+	Luck = true,
+	Power = true,
+	Cash = true,
+}
+local autoForgeArmor = false
+local armorForgeSlot = "Coat"
+local armorForgeMode = "Cheapest Same Rarity"
+local autoEquipBestArmor = false
+local autoSellWeakArmor = false
 
 -- Passes & Exploits
 local unlockPassesActive = false
@@ -1231,6 +1245,221 @@ ForgeSec:AddButton({
 	end,
 })
 
+local function selectSameRarityOresForArmor(bestFirst: boolean): { [string]: number }?
+	local data = PlayerState and PlayerState.Data
+	if not data or type(data.ForgeShards) ~= "table" then
+		return nil
+	end
+	local needOres = (ArmorConfig and tonumber(ArmorConfig.SELL_ORES)) or 4
+	if needOres < 4 then
+		needOres = 4
+	end
+	local rarityList = (EconomyConfig and EconomyConfig.RARITIES) or (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" }
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	local byRarity: { [string]: { rIdx: number, total: number, ores: { { name: string, count: number, val: number } } } } = {}
+	for oreName, cnt in pairs(data.ForgeShards) do
+		local n = math.floor(tonumber(cnt) or 0)
+		if n > 0 then
+			local info = oresCfg[oreName]
+			local rarity = (info and info.rarity) or "Common"
+			local rIdx = table.find(rarityList, rarity) or 1
+			local val = (info and tonumber(info.sellValue)) or rIdx
+			if not byRarity[rarity] then
+				byRarity[rarity] = { rIdx = rIdx, total = 0, ores = {} }
+			end
+			byRarity[rarity].total += n
+			table.insert(byRarity[rarity].ores, { name = oreName, count = n, val = val })
+		end
+	end
+	local valid: { any } = {}
+	for _, grp in pairs(byRarity) do
+		if grp.total >= needOres then
+			table.insert(valid, grp)
+		end
+	end
+	if #valid == 0 then
+		return nil
+	end
+	table.sort(valid, function(a, b)
+		if bestFirst then
+			return a.rIdx > b.rIdx
+		end
+		return a.rIdx < b.rIdx
+	end)
+	local chosen = valid[1]
+	table.sort(chosen.ores, function(a, b)
+		if bestFirst then
+			return a.val > b.val
+		end
+		return a.val < b.val
+	end)
+	local selection: { [string]: number } = {}
+	local picked = 0
+	for _, entry in ipairs(chosen.ores) do
+		if picked >= needOres then
+			break
+		end
+		local take = math.min(entry.count, needOres - picked)
+		if take > 0 then
+			selection[entry.name] = take
+			picked += take
+		end
+	end
+	return if picked >= needOres then selection else nil
+end
+
+local function forgeArmorOnce(slotOverride: string?): (boolean, any)
+	local forgeArmorRemote = Remotes:FindFirstChild("ForgeArmor")
+	if not forgeArmorRemote then
+		return false, "no_remote"
+	end
+	local bestFirst = armorForgeMode:find("Best") ~= nil
+	local slotsToForge = if slotOverride then { slotOverride } elseif armorForgeSlot == "Both" then { "Coat", "Ring" } else { armorForgeSlot }
+	local lastOk, lastRes = false, "not_enough"
+	for _, slot in ipairs(slotsToForge) do
+		local sel = selectSameRarityOresForArmor(bestFirst)
+		if not sel then
+			break
+		end
+		local ok, res = pcall(function()
+			return forgeArmorRemote:InvokeServer(slot, sel)
+		end)
+		lastOk, lastRes = ok, res
+		task.wait(0.45)
+	end
+	return lastOk, lastRes
+end
+
+local function getArmorScore(item: any): number
+	if type(item) ~= "table" then
+		return 0
+	end
+	local tierMap = (ArmorConfig and ArmorConfig.TIER) or {}
+	local rScore = (item.R and tonumber(tierMap[item.R])) or 1
+	local vScore = tonumber(item.V) or 0
+	local lScore = tonumber(item.L) or 1
+	return rScore * 100000 + vScore * 1000 + lScore
+end
+
+local function equipBestArmorOnce()
+	local wearRemote = Remotes:FindFirstChild("WearArmor")
+	local armorData = PlayerState and PlayerState.Data and PlayerState.Data.Armor
+	if not wearRemote or type(armorData) ~= "table" or type(armorData.Items) ~= "table" then
+		return
+	end
+	local worn = if type(armorData.Worn) == "table" then armorData.Worn else {}
+	for _, slot in ipairs({ "Coat", "Ring" }) do
+		local bestId: string? = nil
+		local bestScore = -1
+		for id, item in pairs(armorData.Items) do
+			if type(item) == "table" and item.S == slot then
+				local sc = getArmorScore(item)
+				if sc > bestScore then
+					bestScore = sc
+					bestId = id
+				end
+			end
+		end
+		if bestId and worn[slot] ~= bestId then
+			pcall(function()
+				wearRemote:InvokeServer(bestId)
+			end)
+		end
+	end
+end
+
+local function sellWeakArmorOnce()
+	local sellRemote = Remotes:FindFirstChild("SellArmor")
+	local armorData = PlayerState and PlayerState.Data and PlayerState.Data.Armor
+	if not sellRemote or type(armorData) ~= "table" or type(armorData.Items) ~= "table" then
+		return
+	end
+	local worn = if type(armorData.Worn) == "table" then armorData.Worn else {}
+	local wornScores: { [string]: number } = {}
+	for _, slot in ipairs({ "Coat", "Ring" }) do
+		local wId = worn[slot]
+		if wId and armorData.Items[wId] then
+			wornScores[slot] = getArmorScore(armorData.Items[wId])
+		end
+	end
+	local toSell: { string } = {}
+	for id, item in pairs(armorData.Items) do
+		if type(item) == "table" and item.S then
+			local wId = worn[item.S]
+			if id ~= wId then
+				local wScore = wornScores[item.S] or 0
+				if wId and getArmorScore(item) <= wScore then
+					table.insert(toSell, id)
+				end
+			end
+		end
+	end
+	if #toSell > 0 then
+		pcall(function()
+			sellRemote:InvokeServer(toSell)
+		end)
+	end
+end
+
+local ArmorSec = FarmLeft:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
+
+ArmorSec:AddToggle({
+	Name = "Auto Forge Armor",
+	Description = "Автоматически крафтит Coat / Ring из руды одинаковой редкости",
+	Default = false,
+	Callback = function(state)
+		autoForgeArmor = state
+	end,
+})
+
+ArmorSec:AddDropdown({
+	Name = "Armor Slot",
+	Options = { "Coat", "Ring", "Both" },
+	Default = "Coat",
+	Callback = function(val)
+		armorForgeSlot = val
+	end,
+})
+
+ArmorSec:AddDropdown({
+	Name = "Armor Forge Mode",
+	Options = { "Cheapest Same Rarity", "Best Same Rarity" },
+	Default = "Cheapest Same Rarity",
+	Callback = function(val)
+		armorForgeMode = val
+	end,
+})
+
+ArmorSec:AddButton({
+	Name = "Forge Armor Now",
+	Callback = function()
+		task.spawn(function()
+			forgeArmorOnce(nil)
+		end)
+	end,
+})
+
+ArmorSec:AddToggle({
+	Name = "Auto Equip Best Armor",
+	Description = "Автоматически надевает лучшие Coat и Ring",
+	Default = false,
+	Callback = function(state)
+		autoEquipBestArmor = state
+		if state then
+			task.spawn(equipBestArmorOnce)
+		end
+	end,
+})
+
+ArmorSec:AddToggle({
+	Name = "Auto Sell Weak Armor",
+	Description = "Продаёт не надетую броню слабее текущей",
+	Default = false,
+	Callback = function(state)
+		autoSellWeakArmor = state
+	end,
+})
+
 local RewardsSec = FarmRight:CreateSection({ Name = "Quests, Daily & Gear", Icon = "gift", Collapsible = true })
 
 RewardsSec:AddToggle({
@@ -1443,6 +1672,114 @@ EggsSec:AddButton({
 				end)
 			end)
 		end
+	end,
+})
+
+local function buyPotionsOnce()
+	local buyRemote = Remotes:FindFirstChild("BuyPotion")
+	if not buyRemote or not PotionConfig then
+		return
+	end
+	local data = PlayerState and PlayerState.Data
+	local bought = (data and data.PotionStock and data.PotionStock.Bought) or {}
+	local slot = if PotionConfig.Slot then PotionConfig.Slot(workspace:GetServerTimeNow()) else (data and data.PotionStock and data.PotionStock.Slot)
+	local seed = LocalPlayer:GetAttribute((PotionConfig and PotionConfig.SEED_ATTRIBUTE) or "PotionSeed")
+	if not (slot and seed and PotionConfig.StockFor) then
+		return
+	end
+	local okStock, stock = pcall(PotionConfig.StockFor, slot, seed)
+	if not okStock or type(stock) ~= "table" then
+		return
+	end
+	for _, entry in ipairs(stock) do
+		if type(entry) == "table" then
+			local pType = entry.type or entry.Type or entry.id or entry.Id
+			local pTier = entry.tier or entry.Tier
+			local maxQty = tonumber(entry.count or entry.Count or entry.stock or entry.Stock) or 1
+			if pType and pTier and selectedPotionTypes[pType] == true then
+				local bagKey = pType .. "." .. pTier
+				local curBought = tonumber(bought[bagKey]) or 0
+				if curBought < maxQty then
+					pcall(function()
+						buyRemote:InvokeServer(bagKey)
+					end)
+				end
+			end
+		end
+	end
+end
+
+local function usePotionsOnce()
+	local useRemote = Remotes:FindFirstChild("UsePotion")
+	local data = PlayerState and PlayerState.Data
+	if not useRemote or not data or type(data.PotionBag) ~= "table" then
+		return
+	end
+	local active = if type(data.Potions) == "table" then data.Potions else {}
+	local nowSrv = workspace:GetServerTimeNow()
+	local tierOrder = { "Mega", "Large", "Medium", "Small" }
+	for _, pType in ipairs({ "Luck", "Power", "Cash" }) do
+		if selectedPotionTypes[pType] == true then
+			local cur = active[pType]
+			local isActive = type(cur) == "table" and (tonumber(cur.Ends) or 0) > nowSrv
+			if not isActive then
+				for _, tier in ipairs(tierOrder) do
+					local bagKey = pType .. "." .. tier
+					if (tonumber(data.PotionBag[bagKey]) or 0) > 0 then
+						pcall(function()
+							useRemote:InvokeServer(bagKey, 1)
+						end)
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+local PotionsSec = FarmRight:CreateSection({ Name = "Potions (Auto Buy & Use)", Icon = "flask-conical", Collapsible = true })
+
+PotionsSec:AddToggle({
+	Name = "Auto Buy Potions",
+	Description = "Скупает выбранные зелья в магазине при обновлении стока",
+	Default = false,
+	Callback = function(state)
+		autoBuyPotions = state
+		if state then
+			task.spawn(buyPotionsOnce)
+		end
+	end,
+})
+
+PotionsSec:AddToggle({
+	Name = "Auto Use Potions",
+	Description = "Автоматически использует лучшее зелье, когда эффект закончился",
+	Default = false,
+	Callback = function(state)
+		autoUsePotions = state
+		if state then
+			task.spawn(usePotionsOnce)
+		end
+	end,
+})
+
+PotionsSec:AddMultiDropdown({
+	Name = "Potion Types",
+	Options = { "Luck", "Power", "Cash" },
+	Default = { "Luck", "Power", "Cash" },
+	Max = 3,
+	Callback = function(selectedList)
+		table.clear(selectedPotionTypes)
+		for _, p in ipairs(selectedList) do
+			selectedPotionTypes[p] = true
+		end
+	end,
+})
+
+PotionsSec:AddButton({
+	Name = "Use Potions Now",
+	Callback = function()
+		task.spawn(usePotionsOnce)
 	end,
 })
 
@@ -1882,6 +2219,21 @@ task.spawn(function()
 		end
 		if autoCraftArrow then
 			craftArrowOnce()
+		end
+		if autoForgeArmor then
+			forgeArmorOnce(nil)
+		end
+		if autoEquipBestArmor then
+			equipBestArmorOnce()
+		end
+		if autoSellWeakArmor then
+			sellWeakArmorOnce()
+		end
+		if autoBuyPotions then
+			buyPotionsOnce()
+		end
+		if autoUsePotions then
+			usePotionsOnce()
 		end
 		if autoSellOres then
 			sellSelectedRarityOres()
