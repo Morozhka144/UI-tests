@@ -86,6 +86,7 @@ local telegraphConn: RBXScriptConnection? = nil
 -- Combat
 local autoM1Enabled = false
 local autoSkillsEnabled = false
+local skillsMode = "Remote"
 local attackTargets: { [string]: boolean } = {
 	["Regular Mobs"] = true,
 	["Bosses"] = true,
@@ -914,6 +915,15 @@ AttackSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoSkillsEnabled = state
+	end,
+})
+
+AttackSec:AddDropdown({
+	Name = "Skills Mode",
+	Options = { "Remote", "Input (UI / Mobile Safe)" },
+	Default = "Remote",
+	Callback = function(val)
+		skillsMode = val
 	end,
 })
 
@@ -2122,12 +2132,27 @@ task.spawn(function()
 							end)
 						end
 						if autoSkillsEnabled then
-							for slot = 1, 3 do
-								local move = deck[slot]
-								if move and move.Id then
-									pcall(function()
-										useAbility:FireServer(standId, move.Id, target.Position, true, PredictedCast.NextCastId())
-									end)
+							if skillsMode == "Remote" then
+								for slot = 1, 3 do
+									local move = deck[slot]
+									if move and move.Id then
+										pcall(function()
+											useAbility:FireServer(standId, move.Id, target.Position, true, PredictedCast.NextCastId())
+										end)
+									end
+								end
+							elseif type(firesignal) == "function" then
+								local pg = LocalPlayer:FindFirstChild("PlayerGui")
+								local stud = pg and pg:FindFirstChild("StudUI")
+								local root = stud and stud:FindFirstChild("Root")
+								local abFrame = root and root:FindFirstChild("Abilities")
+								if abFrame then
+									for _, btnName in ipairs({ "Ability1", "Ability2", "Ability3", "Ability4" }) do
+										local btn = abFrame:FindFirstChild(btnName)
+										if btn and btn:IsA("GuiButton") and btn.Visible then
+											pcall(firesignal, btn.Activated)
+										end
+									end
 								end
 							end
 						end
