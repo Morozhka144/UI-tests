@@ -677,39 +677,58 @@ local function craftArrowOnce(): (boolean, any)
 	local wantCount = if forgeMode:find("10") then maxOres else minOres
 	local bestFirst = forgeMode:find("Best") ~= nil
 
-	local available: { { name: string, count: number, score: number } } = {}
-	local totalAvail = 0
-	local rarityList = (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Ancient", "Transcendent" }
-	local oresCfg = (OreDropConfig and OreDropConfig.ORES) or (EconomyConfig and EconomyConfig.ORES) or {}
+	local rarityList = (EconomyConfig and EconomyConfig.RARITIES) or (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" }
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
 
+	-- Группируем руду строго по редкости, чтобы никогда не смешивать редкую руду с дешёвой
+	local byRarity: { [string]: { rIdx: number, total: number, ores: { { name: string, count: number, val: number } } } } = {}
 	for oreName, cnt in pairs(data.ForgeShards) do
 		local n = math.floor(tonumber(cnt) or 0)
 		if n > 0 then
 			local info = oresCfg[oreName]
-			local rIdx = (info and info.rarity and table.find(rarityList, info.rarity)) or 1
+			local rarity = (info and info.rarity) or "Common"
+			local rIdx = table.find(rarityList, rarity) or 1
 			local val = (info and tonumber(info.sellValue)) or rIdx
-			table.insert(available, { name = oreName, count = n, score = rIdx * 100000 + val })
-			totalAvail += n
+			if not byRarity[rarity] then
+				byRarity[rarity] = { rIdx = rIdx, total = 0, ores = {} }
+			end
+			byRarity[rarity].total += n
+			table.insert(byRarity[rarity].ores, { name = oreName, count = n, val = val })
 		end
 	end
 
-	if totalAvail < minOres then
-		return false, "not_enough"
+	local validGroups: { { rIdx: number, total: number, ores: { { name: string, count: number, val: number } } } } = {}
+	for _, grp in pairs(byRarity) do
+		if grp.total >= minOres then
+			table.insert(validGroups, grp)
+		end
 	end
 
-	table.sort(available, function(a, b)
+	if #validGroups == 0 then
+		return false, "not_enough_same_rarity"
+	end
+
+	table.sort(validGroups, function(a, b)
 		if bestFirst then
-			return a.score > b.score
+			return a.rIdx > b.rIdx
 		end
-		return a.score < b.score
+		return a.rIdx < b.rIdx
+	end)
+
+	local chosenGroup = validGroups[1]
+	table.sort(chosenGroup.ores, function(a, b)
+		if bestFirst then
+			return a.val > b.val
+		end
+		return a.val < b.val
 	end)
 
 	local selection: { [string]: number } = {}
 	local pickedTotal = 0
 	local pickedKinds = 0
-	local targetTotal = math.min(wantCount, totalAvail)
+	local targetTotal = math.min(wantCount, chosenGroup.total)
 
-	for _, entry in ipairs(available) do
+	for _, entry in ipairs(chosenGroup.ores) do
 		if pickedTotal >= targetTotal or pickedKinds >= maxKinds then
 			break
 		end
@@ -722,7 +741,7 @@ local function craftArrowOnce(): (boolean, any)
 	end
 
 	if pickedTotal < minOres then
-		return false, "not_enough"
+		return false, "not_enough_same_rarity"
 	end
 
 	local ok, res = pcall(function()
