@@ -73,6 +73,7 @@ local EconomyConfig = require(Shared.Config.EconomyConfig)
 local OreDropConfig = require(Shared.Config.OreDropConfig)
 local CarryConfig = require(Shared.Config.CarryConfig)
 local TraitConfig = require(Shared.Config.TraitConfig)
+local PetConfig = require(Shared.Config.PetConfig)
 
 -- Состояние
 local running = true
@@ -110,10 +111,14 @@ local autoEquipBest = false
 local autoFuseAll = false
 local autoPickupNearby = false
 local autoPickupAll = false
+local selectedPickupRarities: { [string]: boolean } = {}
 local autoBankOres = false
 local autoSellOres = false
 local selectedSellRarities: { [string]: boolean } = {}
 local isBankingOrPickingUp = false
+local autoHatchEgg = false
+local selectedEggName = "Starter Egg"
+local hatchCount = 1
 local autoOpenBossChests = false
 local autoCraftArrow = false
 local forgeMode = "Cheapest First (4 Ores)"
@@ -484,13 +489,30 @@ local function getOreValue(oreName: string): number
 	return table.find(rarities, info.rarity) or 0
 end
 
+local function isOreAllowedToPickup(oreName: string): boolean
+	if next(selectedPickupRarities) == nil then
+		return true
+	end
+	local oresCfg = (EconomyConfig and EconomyConfig.ORES) or (OreDropConfig and OreDropConfig.ORES) or {}
+	local info = oresCfg[oreName]
+	if info and info.rarity then
+		return selectedPickupRarities[info.rarity] == true
+	end
+	return false
+end
+
 local function pickupOres(nearbyOnly: boolean): number
 	local hrp = getHRP()
 	local lod = workspace:FindFirstChild("LocalOreDrops")
 	if not hrp or not lod or type(fireproximityprompt) ~= "function" then
 		return 0
 	end
-	local children = lod:GetChildren()
+	local children = {}
+	for _, d in ipairs(lod:GetChildren()) do
+		if isOreAllowedToPickup(d.Name) then
+			table.insert(children, d)
+		end
+	end
 	if #children == 0 then
 		return 0
 	end
@@ -998,6 +1020,18 @@ OresSec:AddToggle({
 	end,
 })
 
+OresSec:AddMultiDropdown({
+	Name = "Pickup Rarity Whitelist",
+	Options = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" },
+	Max = 12,
+	Callback = function(selectedList)
+		table.clear(selectedPickupRarities)
+		for _, r in ipairs(selectedList) do
+			selectedPickupRarities[r] = true
+		end
+	end,
+})
+
 OresSec:AddButton({
 	Name = "Pickup All Ores Now",
 	Callback = function()
@@ -1223,6 +1257,99 @@ UpgradesSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoClaimIndex = state
+	end,
+})
+
+local EggList: { string } = {}
+local EggByName: { [string]: any } = {}
+if PetConfig and type(PetConfig.EGGS) == "table" then
+	local sorted = table.clone(PetConfig.EGGS)
+	table.sort(sorted, function(a, b)
+		return (tonumber(a.order) or 999) < (tonumber(b.order) or 999)
+	end)
+	for _, e in ipairs(sorted) do
+		if type(e) == "table" and e.name and e.id then
+			table.insert(EggList, e.name)
+			EggByName[e.name] = e
+		end
+	end
+end
+if #EggList == 0 then
+	table.insert(EggList, "Starter Egg")
+end
+selectedEggName = EggList[1]
+
+local function hatchEggOnce(): (boolean, any)
+	local petsRemote = Remotes:FindFirstChild("Pets")
+	local eggCfg = EggByName[selectedEggName]
+	if not petsRemote or not eggCfg then
+		return false, "no_egg"
+	end
+	local ok, res = pcall(function()
+		return petsRemote:InvokeServer("Hatch", eggCfg.id, hatchCount)
+	end)
+	if ok and type(res) == "table" and res.Ok == false and type(res.Reason) == "string" then
+		local rLow = res.Reason:lower()
+		if (rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and typeof(eggCfg.anchor) == "Vector3" then
+			local hrp = getHRP()
+			if hrp then
+				isBankingOrPickingUp = true
+				local savedCF = hrp.CFrame
+				hrp.CFrame = CFrame.new(eggCfg.anchor + Vector3.new(0, 3, 0))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				task.wait(0.15)
+				ok, res = pcall(function()
+					return petsRemote:InvokeServer("Hatch", eggCfg.id, hatchCount)
+				end)
+				if hrp.Parent and not autoHatchEgg then
+					hrp.CFrame = savedCF
+					hrp.AssemblyLinearVelocity = Vector3.zero
+				end
+				isBankingOrPickingUp = false
+			end
+		end
+	end
+	return ok, res
+end
+
+local EggsSec = FarmRight:CreateSection({ Name = "Eggs & Pets", Icon = "egg", Collapsible = true })
+
+EggsSec:AddToggle({
+	Name = "Auto Hatch Egg",
+	Description = "Автоматически открывает выбранное яйцо",
+	Default = false,
+	Callback = function(state)
+		autoHatchEgg = state
+	end,
+})
+
+EggsSec:AddDropdown({
+	Name = "Select Egg",
+	Options = EggList,
+	Default = selectedEggName,
+	Callback = function(val)
+		selectedEggName = val
+	end,
+})
+
+EggsSec:AddDropdown({
+	Name = "Hatch Amount",
+	Options = { "1", "3" },
+	Default = "1",
+	Callback = function(val)
+		hatchCount = tonumber(val) or 1
+	end,
+})
+
+EggsSec:AddButton({
+	Name = "Hatch Egg Now",
+	Callback = function()
+		task.spawn(function()
+			local ok, res = hatchEggOnce()
+			if ok and type(res) == "table" and res.Ok == false then
+				Window:Notify({ Title = "Eggs", Text = tostring(res.Reason or "Ошибка"), Type = "warning" })
+			end
+		end)
 	end,
 })
 
@@ -1630,6 +1757,18 @@ task.spawn(function()
 			end
 		end
 		task.wait(0.35)
+	end
+end)
+
+-- Auto Hatch Egg Loop
+task.spawn(function()
+	while running do
+		if autoHatchEgg then
+			hatchEggOnce()
+			task.wait((PetConfig and tonumber(PetConfig.HATCH_COOLDOWN)) or 0.6)
+		else
+			task.wait(0.35)
+		end
 	end
 end)
 
