@@ -71,6 +71,7 @@ local ShopConfig = require(Shared.Config.ShopConfig)
 local ForgeConfig = require(Shared.Config.ForgeConfig)
 local EconomyConfig = require(Shared.Config.EconomyConfig)
 local OreDropConfig = require(Shared.Config.OreDropConfig)
+local CarryConfig = require(Shared.Config.CarryConfig)
 
 -- Состояние
 local running = true
@@ -109,6 +110,7 @@ local autoFuseAll = false
 local autoPickupNearby = false
 local autoPickupAll = false
 local autoBankOres = false
+local isBankingOrPickingUp = false
 local autoOpenBossChests = false
 local autoCraftArrow = false
 local forgeMode = "Cheapest First (4 Ores)"
@@ -473,6 +475,24 @@ local function pickupOres(nearbyOnly: boolean): number
 	return picked
 end
 
+local function getMaxCarryCapacity(): number
+	local baseCap = (CarryConfig and tonumber(CarryConfig.Capacity)) or 5
+	local carryLvl = (PlayerState and PlayerState.Data and PlayerState.Data.ShardUpgrades and tonumber(PlayerState.Data.ShardUpgrades.Carry)) or 0
+	local bonus = carryLvl
+	if EconomyConfig and type(EconomyConfig.UPGRADES) == "table" then
+		for _, u in ipairs(EconomyConfig.UPGRADES) do
+			if u.id == "Carry" and type(u.Effect) == "function" then
+				local ok, eff = pcall(u.Effect, carryLvl)
+				if ok and type(eff) == "number" then
+					bonus = eff
+				end
+				break
+			end
+		end
+	end
+	return math.max(1, math.floor(baseCap + bonus))
+end
+
 local function bankCarriedOres(force: boolean?): boolean
 	local hrp = getHRP()
 	if not hrp then
@@ -489,17 +509,22 @@ local function bankCarriedOres(force: boolean?): boolean
 	if typeof(baseCF) ~= "CFrame" then
 		baseCF = CFrame.new(0, 5, 0)
 	end
+	isBankingOrPickingUp = true
 	local savedCF = hrp.CFrame
-	hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
-	hrp.AssemblyLinearVelocity = Vector3.zero
-	local deadline = os.clock() + 0.5
+	local deadline = os.clock() + 1.0
 	repeat
-		task.wait(0.05)
+		if not hrp.Parent then
+			break
+		end
+		hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		task.wait(0.08)
 	until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
 	if hrp.Parent then
 		hrp.CFrame = savedCF
 		hrp.AssemblyLinearVelocity = Vector3.zero
 	end
+	isBankingOrPickingUp = false
 	return true
 end
 
@@ -1228,7 +1253,7 @@ task.spawn(function()
 				local enemies = getFilteredEnemies(hrp.Position, if autoTPToEnemy then 400 else attackRange)
 				local target = enemies[1]
 				if target and target.Position then
-					if autoTPToEnemy and target.Distance and target.Distance > 22 then
+					if autoTPToEnemy and not isBankingOrPickingUp and target.Distance and target.Distance > 22 then
 						if not (autoDodge and isPointUnsafe(flatVec(hrp.Position), dodgeMargin, hrp.Position.Y)) then
 							local dir = flatVec(hrp.Position - target.Position)
 							local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
@@ -1270,7 +1295,7 @@ end)
 
 -- Instant Auto Dodge & Melee Keep-Away (Heartbeat)
 table.insert(extraConnections, RunService.Heartbeat:Connect(function()
-	if not running or (not autoDodge and not autoDodgeMelee) then
+	if not running or isBankingOrPickingUp or (not autoDodge and not autoDodgeMelee) then
 		return
 	end
 	local hrp = getHRP()
@@ -1342,10 +1367,9 @@ task.spawn(function()
 		end
 		if autoBankOres then
 			local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
-			local carryLevel = (PlayerState and PlayerState.Data and PlayerState.Data.ShardUpgrades and tonumber(PlayerState.Data.ShardUpgrades.Carry)) or 0
-			local maxCarry = 3 + carryLevel * 2
+			local maxCarry = getMaxCarryCapacity()
 			if carried >= maxCarry then
-				bankCarriedOres()
+				bankCarriedOres(false)
 			end
 		end
 		if autoOpenBossChests and type(fireproximityprompt) == "function" then
