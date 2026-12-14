@@ -462,10 +462,12 @@ local function tpToBestTrainingStation(): boolean
 		local mult = tonumber(st:GetAttribute("Multiplier")) or 0
 		local unlocked = false
 		if paid then
-			local passes = PlayerState and PlayerState.Data and PlayerState.Data.Passes
-			unlocked = type(passes) == "table" and passes[paid] == true
-			if unlocked and TrainingConfig.PaidBags and TrainingConfig.PaidBags[paid] then
-				mult = 999999 + (TrainingConfig.PaidBags[paid].Multiplier or 1)
+			if not unlockPassesActive then
+				local passes = PlayerState and PlayerState.Data and PlayerState.Data.Passes
+				unlocked = type(passes) == "table" and passes[paid] == true
+				if unlocked and TrainingConfig.PaidBags and TrainingConfig.PaidBags[paid] then
+					mult = 999999 + (TrainingConfig.PaidBags[paid].Multiplier or 1)
+				end
 			end
 		elseif mult > 0 and TrainingConfig.RequiredRebirths then
 			local req = TrainingConfig.RequiredRebirths(mult)
@@ -480,11 +482,12 @@ local function tpToBestTrainingStation(): boolean
 	end
 
 	if bestPart then
+		local zoneObj = bestPart:FindFirstChild("TrainZone") or bestPart:FindFirstChild("Pad", true) or bestPart:FindFirstChild("Zone", true) or bestPart
 		local pos: Vector3? = nil
-		if bestPart:IsA("BasePart") then
-			pos = bestPart.Position
-		elseif bestPart:IsA("Model") then
-			pos = bestPart:GetPivot().Position
+		if zoneObj:IsA("BasePart") then
+			pos = zoneObj.Position
+		elseif zoneObj:IsA("Model") then
+			pos = zoneObj:GetPivot().Position
 		end
 		if pos then
 			hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
