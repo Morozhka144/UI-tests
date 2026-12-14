@@ -91,6 +91,7 @@ local autoTPToEnemy = false
 -- Dodge
 local autoDodge = false
 local autoDodgeMelee = false
+local blockMeleeHits = false
 local returnAfterDodge = true
 local dodgeMargin = 5
 local activeHazards: { { pos: Vector3, radius: number, expiresAt: number } } = {}
@@ -211,9 +212,40 @@ local function pruneHazards()
 	end
 end
 
+local function isInsideTelegraphPart(posXZ: Vector3, part: BasePart, margin: number): boolean
+	if not part.Parent then
+		return false
+	end
+	if part:IsA("Part") and part.Shape == Enum.PartType.Cylinder then
+		local r = math.max(part.Size.Y, part.Size.Z) * 0.5 + margin
+		return (posXZ - flatVec(part.Position)).Magnitude <= r
+	end
+	local localPt = part.CFrame:PointToObjectSpace(Vector3.new(posXZ.X, part.Position.Y, posXZ.Z))
+	local half = part.Size * 0.5
+	return math.abs(localPt.X) <= (half.X + margin) and math.abs(localPt.Z) <= (half.Z + margin)
+end
+
+local function hasActiveTelegraphs(): boolean
+	local folder = workspace:FindFirstChild("_EnemyTelegraphs")
+	if folder and #folder:GetChildren() > 0 then
+		return true
+	end
+	return #activeHazards > 0
+end
+
 local function isPointUnsafe(posXZ: Vector3, margin: number, refY: number): boolean
 	if not isGhost and raycastGroundY(posXZ.X, refY, posXZ.Z) == nil then
 		return true
+	end
+	local folder = workspace:FindFirstChild("_EnemyTelegraphs")
+	if folder then
+		for _, child in ipairs(folder:GetChildren()) do
+			if child:IsA("BasePart") and child.Transparency < 0.98 then
+				if isInsideTelegraphPart(posXZ, child, margin) then
+					return true
+				end
+			end
+		end
 	end
 	for _, h in ipairs(activeHazards) do
 		if (posXZ - h.pos).Magnitude <= (h.radius + margin) then
@@ -731,6 +763,15 @@ DodgeSec:AddToggle({
 })
 
 DodgeSec:AddToggle({
+	Name = "Block Melee Hits (Godmode)",
+	Description = "Блокирует клиентский урон от атак мобов (EnemyClaim)",
+	Default = false,
+	Callback = function(state)
+		blockMeleeHits = state
+	end,
+})
+
+DodgeSec:AddToggle({
 	Name = "Return After Dodge",
 	Default = true,
 	Callback = function(state)
@@ -1174,13 +1215,17 @@ task.spawn(function()
 				local enemies = getFilteredEnemies(hrp.Position, if autoTPToEnemy then 400 else attackRange)
 				local target = enemies[1]
 				if target and target.Position then
-					if autoTPToEnemy and target.Distance and target.Distance > 14 then
-						local dir = flatVec(hrp.Position - target.Position)
-						local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
-						local dest = target.Position + u * 8
-						local sy = if not isGhost then (raycastGroundY(dest.X, target.Position.Y, dest.Z) or target.Position.Y) else (target.Position.Y - ghostDepth)
-						hrp.CFrame = CFrame.lookAt(Vector3.new(dest.X, sy, dest.Z), Vector3.new(target.Position.X, sy, target.Position.Z))
-						hrp.AssemblyLinearVelocity = Vector3.zero
+					if autoTPToEnemy and target.Distance and target.Distance > 22 then
+						if not (autoDodge and isPointUnsafe(flatVec(hrp.Position), dodgeMargin, hrp.Position.Y)) then
+							local dir = flatVec(hrp.Position - target.Position)
+							local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
+							local dest = target.Position + u * 18
+							if not isPointUnsafe(flatVec(dest), dodgeMargin, target.Position.Y) then
+								local sy = if not isGhost then (raycastGroundY(dest.X, target.Position.Y, dest.Z) or target.Position.Y) else (target.Position.Y - ghostDepth)
+								hrp.CFrame = CFrame.lookAt(Vector3.new(dest.X, sy, dest.Z), Vector3.new(target.Position.X, sy, target.Position.Z))
+								hrp.AssemblyLinearVelocity = Vector3.zero
+							end
+						end
 					end
 
 					local deck = StandDecks and StandDecks[standId]
@@ -1210,48 +1255,68 @@ task.spawn(function()
 	end
 end)
 
--- Auto Dodge Loop & Melee Keep-Away
-task.spawn(function()
-	while running do
-		if autoDodge or autoDodgeMelee then
-			local hrp = getHRP()
-			if hrp then
-				if autoDodge then
-					pruneHazards()
-					if #activeHazards > 0 then
-						performDodgeStep()
-					elseif preDodgeCF and returnAfterDodge and not isPointUnsafe(flatVec(preDodgeCF.Position), dodgeMargin, preDodgeCF.Position.Y) then
-						hrp.CFrame = preDodgeCF
+-- Instant Auto Dodge & Melee Keep-Away (Heartbeat)
+table.insert(extraConnections, RunService.Heartbeat:Connect(function()
+	if not running or (not autoDodge and not autoDodgeMelee) then
+		return
+	end
+	local hrp = getHRP()
+	if not hrp then
+		return
+	end
+	if autoDodge then
+		pruneHazards()
+		if hasActiveTelegraphs() then
+			performDodgeStep()
+		elseif preDodgeCF and returnAfterDodge and not isPointUnsafe(flatVec(preDodgeCF.Position), dodgeMargin, preDodgeCF.Position.Y) then
+			hrp.CFrame = preDodgeCF
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			preDodgeCF = nil
+		end
+	end
+	if autoDodgeMelee then
+		local enemies = getFilteredEnemies(hrp.Position, 22)
+		local e = enemies[1]
+		if e and e.Position then
+			local hrpXZ = flatVec(hrp.Position)
+			local eXZ = flatVec(e.Position)
+			local delta = hrpXZ - eXZ
+			local safeDist = (e.Radius or 2) + 9 + dodgeMargin
+			if delta.Magnitude < safeDist then
+				local baseDir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
+				for _, deg in ipairs({ 0, 45, -45, 90, -90, 135, -135, 180 }) do
+					local rad = math.rad(deg)
+					local c, s = math.cos(rad), math.sin(rad)
+					local dir = Vector3.new(baseDir.X * c - baseDir.Z * s, 0, baseDir.X * s + baseDir.Z * c)
+					local candXZ = eXZ + dir * (safeDist + 2)
+					if not isPointUnsafe(candXZ, dodgeMargin, hrp.Position.Y) then
+						local sy = if not isGhost then (raycastGroundY(candXZ.X, hrp.Position.Y, candXZ.Z) or hrp.Position.Y) else hrp.Position.Y
+						hrp.CFrame = CFrame.new(candXZ.X, sy, candXZ.Z) * hrp.CFrame.Rotation
 						hrp.AssemblyLinearVelocity = Vector3.zero
-						preDodgeCF = nil
-					end
-				end
-				if autoDodgeMelee then
-					local enemies = getFilteredEnemies(hrp.Position, 20)
-					local e = enemies[1]
-					if e and e.Position then
-						local hrpXZ = flatVec(hrp.Position)
-						local eXZ = flatVec(e.Position)
-						local delta = hrpXZ - eXZ
-						local safeDist = (e.Radius or 2) + 6 + dodgeMargin
-						if delta.Magnitude < safeDist then
-							local dir = if delta.Magnitude > 0.05 then delta.Unit else Vector3.new(1, 0, 0)
-							local candXZ = eXZ + dir * (safeDist + 2)
-							if not isPointUnsafe(candXZ, dodgeMargin, hrp.Position.Y) then
-								local sy = if not isGhost then (raycastGroundY(candXZ.X, hrp.Position.Y, candXZ.Z) or hrp.Position.Y) else hrp.Position.Y
-								hrp.CFrame = CFrame.new(candXZ.X, sy, candXZ.Z) * hrp.CFrame.Rotation
-								hrp.AssemblyLinearVelocity = Vector3.zero
-							end
-						end
+						break
 					end
 				end
 			end
-			task.wait(0.06)
-		else
-			task.wait(0.25)
 		end
 	end
-end)
+end))
+
+-- Anti-EnemyClaim hook (Godmode против мили/хитов врагов)
+if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+	pcall(function()
+		local enemyClaim = Remotes:FindFirstChild("EnemyClaim")
+		local oldNamecall: any = nil
+		oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			if running and blockMeleeHits and not checkcaller() then
+				local method = getnamecallmethod()
+				if method == "FireServer" and self == enemyClaim then
+					return nil
+				end
+			end
+			return oldNamecall(self, ...)
+		end))
+	end)
+end
 
 -- Fast Pickup & Chests Loop
 task.spawn(function()
