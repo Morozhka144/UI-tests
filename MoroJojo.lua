@@ -490,6 +490,9 @@ local function tpToBestTrainingStation(): boolean
 			pos = zoneObj:GetPivot().Position
 		end
 		if pos then
+			if LocalPlayer:GetAttribute("Training") == bestPart.Name or (flatVec(hrp.Position) - flatVec(pos)).Magnitude <= 4 then
+				return false
+			end
 			hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			return true
