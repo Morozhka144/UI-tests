@@ -88,6 +88,11 @@ local telegraphConn: RBXScriptConnection? = nil
 local autoM1Enabled = false
 local autoSkillsEnabled = false
 local skillsMode = "Remote"
+local selectedSkillSlots: { [number]: boolean } = {
+	[1] = true,
+	[2] = true,
+	[3] = true,
+}
 local ignoreBosses = false
 local attackTargets: { [string]: boolean } = {
 	["Regular Mobs"] = true,
@@ -955,6 +960,27 @@ AttackSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoSkillsEnabled = state
+	end,
+})
+
+AttackSec:AddMultiDropdown({
+	Name = "Skills to Use",
+	Options = { "Skill 1", "Skill 2", "Skill 3" },
+	Default = { "Skill 1", "Skill 2", "Skill 3" },
+	Max = 3,
+	Callback = function(selectedList)
+		selectedSkillSlots[1] = false
+		selectedSkillSlots[2] = false
+		selectedSkillSlots[3] = false
+		for _, item in ipairs(selectedList) do
+			if item == "Skill 1" then
+				selectedSkillSlots[1] = true
+			elseif item == "Skill 2" then
+				selectedSkillSlots[2] = true
+			elseif item == "Skill 3" then
+				selectedSkillSlots[3] = true
+			end
+		end
 	end,
 })
 
@@ -2349,11 +2375,13 @@ task.spawn(function()
 								end
 								if autoSkillsEnabled and skillsMode == "Remote" then
 									for slot = 1, 3 do
-										local move = deck[slot]
-										if move and move.Id then
-											pcall(function()
-												useAbility:FireServer(standId, move.Id, tPos, true, PredictedCast.NextCastId())
-											end)
+										if selectedSkillSlots[slot] then
+											local move = deck[slot]
+											if move and move.Id then
+												pcall(function()
+													useAbility:FireServer(standId, move.Id, tPos, true, PredictedCast.NextCastId())
+												end)
+											end
 										end
 									end
 								end
@@ -2369,10 +2397,12 @@ task.spawn(function()
 							local root = stud and stud:FindFirstChild("Root")
 							local abFrame = root and root:FindFirstChild("Abilities")
 							if abFrame then
-								for _, btnName in ipairs({ "Ability1", "Ability2", "Ability3", "Ability4" }) do
-									local btn = abFrame:FindFirstChild(btnName)
-									if btn and btn:IsA("GuiButton") and btn.Visible then
-										pcall(firesignal, btn.Activated)
+								for slot = 1, 3 do
+									if selectedSkillSlots[slot] then
+										local btn = abFrame:FindFirstChild("Ability" .. tostring(slot))
+										if btn and btn:IsA("GuiButton") and btn.Visible then
+											pcall(firesignal, btn.Activated)
+										end
 									end
 								end
 							end
