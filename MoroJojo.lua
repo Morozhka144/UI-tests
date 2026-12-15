@@ -616,8 +616,12 @@ local function pickupOres(nearbyOnly: boolean): number
 	end
 	local savedCF = hrp.CFrame
 	local picked = 0
+	local maxCarry = getMaxCarryCapacity()
 	for _, drop in ipairs(children) do
 		if not running then
+			break
+		end
+		if (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) >= maxCarry then
 			break
 		end
 		local pp = drop:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -630,16 +634,20 @@ local function pickupOres(nearbyOnly: boolean): number
 						local yOff = if isGhost then -ghostDepth else 3
 						hrp.CFrame = CFrame.new(pos + Vector3.new(0, yOff, 0))
 						hrp.AssemblyLinearVelocity = Vector3.zero
-						task.wait(0.06)
+						task.wait(0.18)
 					end
-					pcall(fireproximityprompt, pp)
+					local deadline = os.clock() + 0.45
+					repeat
+						pcall(fireproximityprompt, pp)
+						task.wait(0.08)
+					until not running or not drop.Parent or not pp.Parent or not pp.Enabled or os.clock() >= deadline or (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) >= maxCarry
 					picked += 1
 				end
 			end
 		end
 	end
 	if not nearbyOnly then
-		if picked > 0 and hrp.Parent then
+		if not afkFarmEnabled and picked > 0 and hrp.Parent then
 			hrp.CFrame = savedCF
 			hrp.AssemblyLinearVelocity = Vector3.zero
 		end
