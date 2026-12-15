@@ -2083,15 +2083,55 @@ MoveSec:AddDropdown({
 	end,
 })
 
+local function getAreaTeleportPos(areaKey: string): Vector3?
+	local worlds = workspace:FindFirstChild("Worlds")
+	if not worlds then
+		return nil
+	end
+	for _, w in ipairs(worlds:GetChildren()) do
+		local areas = w:FindFirstChild("Areas")
+		if areas then
+			for _, areaFolder in ipairs(areas:GetChildren()) do
+				if areaFolder:GetAttribute("AreaId") == areaKey or areaFolder.Name:lower():find(areaKey:lower(), 1, true) then
+					local marker = areaFolder:FindFirstChild("Arrival") or areaFolder:FindFirstChild("Spawn") or areaFolder:FindFirstChild("Center")
+					if marker then
+						return if marker:IsA("BasePart") then marker.Position else marker:GetPivot().Position
+					end
+					local bestFloor: BasePart? = nil
+					local bestArea = 0
+					for _, d in ipairs(areaFolder:GetDescendants()) do
+						if d:IsA("BasePart") and d.CanCollide and d.Size.X >= 12 and d.Size.Z >= 12 then
+							local a = d.Size.X * d.Size.Z
+							if a > bestArea then
+								bestArea = a
+								bestFloor = d
+							end
+						end
+					end
+					if bestFloor then
+						return Vector3.new(bestFloor.Position.X, bestFloor.Position.Y + bestFloor.Size.Y * 0.5 + 3, bestFloor.Position.Z)
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 MoveSec:AddButton({
 	Name = "Teleport to Selected Zone",
 	Callback = function()
 		local areaKey = ZoneByName[selectedZoneName]
 		local hrp = getHRP()
-		if areaKey and hrp and TeleportConfig.Pad then
-			local pad = TeleportConfig.Pad(areaKey)
-			if pad then
-				local pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+		if areaKey and hrp then
+			local pPos = getAreaTeleportPos(areaKey)
+			if not pPos and TeleportConfig and TeleportConfig.Pad then
+				local pad = TeleportConfig.Pad(areaKey)
+				if pad then
+					pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+				end
+			end
+			if pPos then
 				hrp.CFrame = CFrame.new(pPos + Vector3.new(0, 4, 0))
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				return
@@ -2575,10 +2615,15 @@ task.spawn(function()
 					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
 						local areaKey = ZoneByName[afkZoneName]
 						local curZone = if ZoneLocator and ZoneLocator.Under then ZoneLocator.Under(hrp.Position) else nil
-						if areaKey and curZone ~= areaKey and TeleportConfig and TeleportConfig.Pad then
-							local pad = TeleportConfig.Pad(areaKey)
-							if pad then
-								local pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+						if areaKey and curZone ~= areaKey then
+							local pPos = getAreaTeleportPos(areaKey)
+							if not pPos and TeleportConfig and TeleportConfig.Pad then
+								local pad = TeleportConfig.Pad(areaKey)
+								if pad then
+									pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+								end
+							end
+							if pPos then
 								hrp.CFrame = CFrame.new(pPos.X, pPos.Y - ghostDepth, pPos.Z)
 								hrp.AssemblyLinearVelocity = Vector3.zero
 							end
