@@ -200,7 +200,7 @@ local customSpeedEnabled = false
 local customSpeedValue = 45
 local infiniteJumpEnabled = false
 local isGhost = false
-local ghostDepth = 10
+local ghostDepth = 8
 local ghostConn: RBXScriptConnection? = nil
 local ghostPlatform: Part? = nil
 local fakeCamPart: Part? = nil
@@ -2422,17 +2422,6 @@ MoveSec:AddToggle({
 		else
 			disableGhost()
 		end
-	end,
-})
-
-MoveSec:AddSlider({
-	Name = "Ghost Depth",
-	Min = 4,
-	Max = 30,
-	Default = 10,
-	Suffix = " studs",
-	Callback = function(val)
-		ghostDepth = tonumber(val) or 10
 	end,
 })
 end
