@@ -1199,6 +1199,32 @@ local PetsRight = PetsTab:Column("right")
 
 local AFKSec = FarmLeft:CreateSection({ Name = "AFK Farm Mode", Icon = "cpu", Collapsible = true })
 
+local blackScreenGui: ScreenGui? = nil
+local function setBlackScreen(enabled: boolean)
+	if enabled then
+		if not blackScreenGui or not blackScreenGui.Parent then
+			local gui = Instance.new("ScreenGui")
+			gui.Name = "ME_BlackScreen"
+			gui.ResetOnSpawn = false
+			gui.IgnoreGuiInset = true
+			gui.DisplayOrder = 100000
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.fromScale(1, 1)
+			frame.BackgroundColor3 = Color3.new(0, 0, 0)
+			frame.BorderSizePixel = 0
+			frame.Parent = gui
+			local parentGui = (Window and Window.Gui and Window.Gui.Parent) or (type(gethui) == "function" and gethui()) or game:GetService("CoreGui") or LocalPlayer:FindFirstChild("PlayerGui")
+			gui.Parent = parentGui
+			blackScreenGui = gui
+		end
+		if blackScreenGui then
+			blackScreenGui.Enabled = true
+		end
+	elseif blackScreenGui then
+		blackScreenGui.Enabled = false
+	end
+end
+
 local function setAFKFarmState(state: boolean)
 	afkFarmEnabled = state
 	if state then
@@ -1209,6 +1235,7 @@ local function setAFKFarmState(state: boolean)
 		autoDodge = false
 		blockMeleeHits = true
 		if afkDisable3D then
+			setBlackScreen(true)
 			pcall(function()
 				RunService:Set3dRenderingEnabled(false)
 			end)
@@ -1238,6 +1265,7 @@ local function setAFKFarmState(state: boolean)
 		if isGhost then
 			disableGhost()
 		end
+		setBlackScreen(false)
 		pcall(function()
 			RunService:Set3dRenderingEnabled(true)
 		end)
@@ -1288,10 +1316,11 @@ AFKSec:AddToggle({
 
 AFKSec:AddToggle({
 	Name = "Disable 3D Render",
-	Description = "Отключает 3D рендер сразу при включении (экономит CPU/GPU)",
+	Description = "Отключает 3D рендер и ставит чёрный экран (меню остаётся поверх)",
 	Default = false,
 	Callback = function(state)
 		afkDisable3D = state
+		setBlackScreen(state)
 		pcall(function()
 			RunService:Set3dRenderingEnabled(not state)
 		end)
@@ -3119,6 +3148,12 @@ _G.__MoroJojoHubCleanup = function()
 		pcall(function()
 			workspace:SetAttribute("CooldownsEnabled", true)
 		end)
+	end
+	if blackScreenGui then
+		pcall(function()
+			blackScreenGui:Destroy()
+		end)
+		blackScreenGui = nil
 	end
 	pcall(function()
 		RunService:Set3dRenderingEnabled(true)
