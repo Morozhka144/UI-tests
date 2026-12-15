@@ -738,14 +738,14 @@ local function bankCarriedOres(force: boolean?): boolean
 	end
 	isBankingOrPickingUp = true
 	local savedCF = hrp.CFrame
-	local deadline = os.clock() + 1.0
+	local deadline = os.clock() + 2.5
 	repeat
 		if not hrp.Parent then
 			break
 		end
 		hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
 		hrp.AssemblyLinearVelocity = Vector3.zero
-		task.wait(0.08)
+		task.wait(0.1)
 	until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
 	if hrp.Parent then
 		hrp.CFrame = savedCF
@@ -2773,6 +2773,13 @@ end
 -- Fast Pickup & Chests Loop
 task.spawn(function()
 	while running do
+		if autoBankOres then
+			local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+			local maxCarry = getMaxCarryCapacity()
+			if carried >= maxCarry then
+				bankCarriedOres(false)
+			end
+		end
 		if autoPickupNearby then
 			pickupOres(true)
 		end
