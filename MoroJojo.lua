@@ -1287,15 +1287,14 @@ AFKSec:AddToggle({
 })
 
 AFKSec:AddToggle({
-	Name = "AFK Disable 3D Render",
+	Name = "Disable 3D Render",
+	Description = "Отключает 3D рендер сразу при включении (экономит CPU/GPU)",
 	Default = false,
 	Callback = function(state)
 		afkDisable3D = state
-		if afkFarmEnabled then
-			pcall(function()
-				RunService:Set3dRenderingEnabled(not state)
-			end)
-		end
+		pcall(function()
+			RunService:Set3dRenderingEnabled(not state)
+		end)
 	end,
 })
 
