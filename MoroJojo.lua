@@ -953,6 +953,7 @@ local PetsTab = Window:CreateTab({ Name = "Pets & Potions", Icon = "egg" })
 local ExploitsTab = Window:CreateTab({ Name = "Passes & Misc", Icon = "shield" })
 
 -- Tab 1: Combat & Dodge
+do
 local CombatLeft = CombatTab:Column("left")
 local CombatRight = CombatTab:Column("right")
 
@@ -1174,6 +1175,7 @@ DodgeSec:AddSlider({
 		dodgeMargin = tonumber(val) or 5
 	end,
 })
+end
 
 -- Tab 2: AFK & Training (SubTabs)
 local FarmAfkSub = FarmTab:SubTab({ Name = "AFK & Training", Icon = "cpu" })
@@ -2134,7 +2136,43 @@ PotionsSec:AddButton({
 	end,
 })
 
+local function getAreaTeleportPos(areaKey: string): Vector3?
+	local worlds = workspace:FindFirstChild("Worlds")
+	if not worlds then
+		return nil
+	end
+	for _, w in ipairs(worlds:GetChildren()) do
+		local areas = w:FindFirstChild("Areas")
+		if areas then
+			for _, areaFolder in ipairs(areas:GetChildren()) do
+				if areaFolder:GetAttribute("AreaId") == areaKey or areaFolder.Name:lower():find(areaKey:lower(), 1, true) then
+					local marker = areaFolder:FindFirstChild("Arrival") or areaFolder:FindFirstChild("Spawn") or areaFolder:FindFirstChild("Center")
+					if marker then
+						return if marker:IsA("BasePart") then marker.Position else marker:GetPivot().Position
+					end
+					local bestFloor: BasePart? = nil
+					local bestArea = 0
+					for _, d in ipairs(areaFolder:GetDescendants()) do
+						if d:IsA("BasePart") and d.CanCollide and d.Size.X >= 12 and d.Size.Z >= 12 then
+							local a = d.Size.X * d.Size.Z
+							if a > bestArea then
+								bestArea = a
+								bestFloor = d
+							end
+						end
+					end
+					if bestFloor then
+						return Vector3.new(bestFloor.Position.X, bestFloor.Position.Y + bestFloor.Size.Y * 0.5 + 3, bestFloor.Position.Z)
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- Tab 5: Passes & Misc (SubTabs)
+do
 local ExpMoveSub = ExploitsTab:SubTab({ Name = "Teleports & Ghost", Icon = "ghost" })
 local ExpMiscSub = ExploitsTab:SubTab({ Name = "Passes & Traits", Icon = "crown" })
 local ExpMoveLeft = ExpMoveSub:Column("left")
@@ -2235,41 +2273,6 @@ TeleportSec:AddDropdown({
 		selectedZoneName = val
 	end,
 })
-
-local function getAreaTeleportPos(areaKey: string): Vector3?
-	local worlds = workspace:FindFirstChild("Worlds")
-	if not worlds then
-		return nil
-	end
-	for _, w in ipairs(worlds:GetChildren()) do
-		local areas = w:FindFirstChild("Areas")
-		if areas then
-			for _, areaFolder in ipairs(areas:GetChildren()) do
-				if areaFolder:GetAttribute("AreaId") == areaKey or areaFolder.Name:lower():find(areaKey:lower(), 1, true) then
-					local marker = areaFolder:FindFirstChild("Arrival") or areaFolder:FindFirstChild("Spawn") or areaFolder:FindFirstChild("Center")
-					if marker then
-						return if marker:IsA("BasePart") then marker.Position else marker:GetPivot().Position
-					end
-					local bestFloor: BasePart? = nil
-					local bestArea = 0
-					for _, d in ipairs(areaFolder:GetDescendants()) do
-						if d:IsA("BasePart") and d.CanCollide and d.Size.X >= 12 and d.Size.Z >= 12 then
-							local a = d.Size.X * d.Size.Z
-							if a > bestArea then
-								bestArea = a
-								bestFloor = d
-							end
-						end
-					end
-					if bestFloor then
-						return Vector3.new(bestFloor.Position.X, bestFloor.Position.Y + bestFloor.Size.Y * 0.5 + 3, bestFloor.Position.Z)
-					end
-				end
-			end
-		end
-	end
-	return nil
-end
 
 TeleportSec:AddButton({
 	Name = "Teleport to Selected Zone",
@@ -2382,6 +2385,7 @@ MoveSec:AddSlider({
 		ghostDepth = tonumber(val) or 10
 	end,
 })
+end
 
 -- ===================================================================== --
 --                              LOOPS                                    --
