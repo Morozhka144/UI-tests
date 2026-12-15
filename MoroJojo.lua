@@ -186,10 +186,16 @@ local afkDisable3D = false
 local ZoneList: { string } = {}
 local ZoneByName: { [string]: string } = {}
 for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
-	table.insert(ZoneList, z.Name)
-	ZoneByName[z.Name] = z.Area
+	local label = "[W1] " .. z.Name
+	table.insert(ZoneList, label)
+	ZoneByName[label] = z.Area
 end
-local selectedZoneName = ZoneList[1] or "Park Outskirts"
+for _, z in ipairs(TeleportConfig.WORLD2 or {}) do
+	local label = "[W2] " .. z.Name
+	table.insert(ZoneList, label)
+	ZoneByName[label] = z.Area
+end
+local selectedZoneName = ZoneList[1] or "[W1] Park Outskirts"
 afkZoneName = selectedZoneName
 
 -- Passes & Exploits
@@ -714,7 +720,8 @@ local function bankCarriedOres(force: boolean?): boolean
 	if not force and carried <= 0 then
 		return false
 	end
-	local baseCF = if hrp.Position.X > 1500 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+	local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
+	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
 	if typeof(baseCF) ~= "CFrame" then
 		baseCF = LocalPlayer:GetAttribute("BaseSpawn")
 	end
@@ -2186,6 +2193,38 @@ PotionsSec:AddButton({
 })
 end
 
+local function getZoneUnder(pos: Vector3): string?
+	if ZoneLocator and ZoneLocator.Under then
+		local ok, z = pcall(ZoneLocator.Under, pos)
+		if ok and type(z) == "string" then
+			return z
+		end
+	end
+	local worlds = workspace:FindFirstChild("Worlds")
+	local w2 = worlds and worlds:FindFirstChild("World2")
+	local areas = w2 and w2:FindFirstChild("Areas")
+	if not areas then
+		return nil
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { areas }
+	params.RespectCanCollide = true
+	local hit = workspace:Raycast(pos + Vector3.new(0, 6, 0), Vector3.new(0, -80, 0), params)
+	if not hit or not hit.Instance then
+		return nil
+	end
+	local cur: Instance? = hit.Instance
+	while cur and cur.Parent do
+		if cur.Parent == areas then
+			local areaId = cur:GetAttribute("AreaId")
+			return if type(areaId) == "string" then areaId else nil
+		end
+		cur = cur.Parent
+	end
+	return nil
+end
+
 local function getAreaTeleportPos(areaKey: string): Vector3?
 	local worlds = workspace:FindFirstChild("Worlds")
 	if not worlds then
@@ -2200,19 +2239,26 @@ local function getAreaTeleportPos(areaKey: string): Vector3?
 					if marker then
 						return if marker:IsA("BasePart") then marker.Position else marker:GetPivot().Position
 					end
-					local bestFloor: BasePart? = nil
-					local bestArea = 0
+					local bestGround: BasePart? = nil
+					local bestGroundArea = 0
+					local bestAny: BasePart? = nil
+					local bestAnyArea = 0
 					for _, d in ipairs(areaFolder:GetDescendants()) do
 						if d:IsA("BasePart") and d.CanCollide and d.Size.X >= 12 and d.Size.Z >= 12 then
 							local a = d.Size.X * d.Size.Z
-							if a > bestArea then
-								bestArea = a
-								bestFloor = d
+							if d.Position.Y < 45 and a > bestGroundArea then
+								bestGroundArea = a
+								bestGround = d
+							end
+							if a > bestAnyArea then
+								bestAnyArea = a
+								bestAny = d
 							end
 						end
 					end
-					if bestFloor then
-						return Vector3.new(bestFloor.Position.X, bestFloor.Position.Y + bestFloor.Size.Y * 0.5 + 3, bestFloor.Position.Z)
+					local chosen = bestGround or bestAny
+					if chosen then
+						return Vector3.new(chosen.Position.X, chosen.Position.Y + chosen.Size.Y * 0.5 + 3, chosen.Position.Z)
 					end
 				end
 			end
@@ -2355,12 +2401,45 @@ TeleportSec:AddButton({
 		if not hrp then
 			return
 		end
-		local baseCF = if hrp.Position.X > 1500 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+		local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
+	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
 		if typeof(baseCF) ~= "CFrame" then
 			baseCF = LocalPlayer:GetAttribute("BaseSpawn")
 		end
 		if typeof(baseCF) ~= "CFrame" then
 			baseCF = CFrame.new(0, 5, 0)
+		end
+		hrp.CFrame = baseCF + Vector3.new(0, 3, 0)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end,
+})
+
+TeleportSec:AddButton({
+	Name = "TP to World 1 Spawn",
+	Callback = function()
+		local hrp = getHRP()
+		if not hrp then
+			return
+		end
+		local baseCF = LocalPlayer:GetAttribute("BaseSpawn")
+		if typeof(baseCF) ~= "CFrame" then
+			baseCF = CFrame.new(0, 5, 0)
+		end
+		hrp.CFrame = baseCF + Vector3.new(0, 3, 0)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end,
+})
+
+TeleportSec:AddButton({
+	Name = "TP to World 2 Spawn",
+	Callback = function()
+		local hrp = getHRP()
+		if not hrp then
+			return
+		end
+		local baseCF = LocalPlayer:GetAttribute("World2Spawn")
+		if typeof(baseCF) ~= "CFrame" then
+			baseCF = CFrame.new(2995.2, 5, -120)
 		end
 		hrp.CFrame = baseCF + Vector3.new(0, 3, 0)
 		hrp.AssemblyLinearVelocity = Vector3.zero
@@ -2500,12 +2579,12 @@ task.spawn(function()
 			local standId = getEquippedStand()
 			if hrp and standId then
 				local enemies = getFilteredEnemies(hrp.Position, if autoTPToEnemy then 400 else attackRange)
-				local myZone = if ZoneLocator and ZoneLocator.Under then ZoneLocator.Under(hrp.Position) else nil
+				local myZone = getZoneUnder(hrp.Position)
 				local target = enemies[1]
 				if autoTPToEnemy and type(myZone) == "string" then
 					target = nil
 					for _, e in ipairs(enemies) do
-						if e.Position and ZoneLocator.Under(e.Position) == myZone then
+						if e.Position and getZoneUnder(e.Position) == myZone then
 							target = e
 							break
 						end
@@ -2530,7 +2609,7 @@ task.spawn(function()
 						local hitList = {}
 						if multiTargetAttack then
 							for _, e in ipairs(enemies) do
-								if e and e.Position and (not autoTPToEnemy or type(myZone) ~= "string" or ZoneLocator.Under(e.Position) == myZone) then
+								if e and e.Position and (not autoTPToEnemy or type(myZone) ~= "string" or getZoneUnder(e.Position) == myZone) then
 									if (e.Position - hrp.Position).Magnitude <= attackRange then
 										table.insert(hitList, e)
 										if #hitList >= 5 then
@@ -2926,7 +3005,7 @@ task.spawn(function()
 					ignoreBosses = afkIgnoreBosses
 					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
 						local areaKey = ZoneByName[afkZoneName]
-						local curZone = if ZoneLocator and ZoneLocator.Under then ZoneLocator.Under(hrp.Position) else nil
+						local curZone = getZoneUnder(hrp.Position)
 						if areaKey and curZone ~= areaKey then
 							local pPos = getAreaTeleportPos(areaKey)
 							if not pPos and TeleportConfig and TeleportConfig.Pad then
