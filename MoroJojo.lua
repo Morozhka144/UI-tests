@@ -2202,8 +2202,9 @@ PotionsSec:AddButton({
 end
 
 local function getZoneUnder(pos: Vector3): string?
+	local rayOrigin = pos + Vector3.new(0, 30, 0)
 	if ZoneLocator and ZoneLocator.Under then
-		local ok, z = pcall(ZoneLocator.Under, pos)
+		local ok, z = pcall(ZoneLocator.Under, rayOrigin)
 		if ok and type(z) == "string" then
 			return z
 		end
@@ -2218,7 +2219,7 @@ local function getZoneUnder(pos: Vector3): string?
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { areas }
 	params.RespectCanCollide = true
-	local hit = workspace:Raycast(pos + Vector3.new(0, 6, 0), Vector3.new(0, -80, 0), params)
+	local hit = workspace:Raycast(rayOrigin, Vector3.new(0, -100, 0), params)
 	if not hit or not hit.Instance then
 		return nil
 	end
