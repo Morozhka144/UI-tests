@@ -63,6 +63,9 @@ local Client = ReplicatedStorage:WaitForChild("Client")
 
 local PlayerState = require(Client.Core.PlayerState)
 local PredictedCast = require(Client.Core.PredictedCast)
+local CharacterAnimations = require(Client.Core.CharacterAnimations)
+local origCharAnimPlay = CharacterAnimations and CharacterAnimations.Play
+local noSkillAnimsEnabled = false
 local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
@@ -1054,6 +1057,22 @@ AttackSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		hyperBurstEnabled = state
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "No Skill Animations",
+	Description = "Отключает анимацию персонажа при касте в Input и ручном режиме",
+	Default = false,
+	Callback = function(state)
+		noSkillAnimsEnabled = state
+		if CharacterAnimations and origCharAnimPlay then
+			CharacterAnimations.Play = if state
+				then function()
+					return nil
+				end
+				else origCharAnimPlay
+		end
 	end,
 })
 
@@ -2807,6 +2826,9 @@ Window:AddSettingsTab()
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
 	running = false
+	if CharacterAnimations and origCharAnimPlay then
+		CharacterAnimations.Play = origCharAnimPlay
+	end
 	if noCooldownsEnabled then
 		pcall(function()
 			workspace:SetAttribute("CooldownsEnabled", true)
