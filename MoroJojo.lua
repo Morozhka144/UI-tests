@@ -75,6 +75,7 @@ local QuestsUI = require(Client.UI.V2.QuestsUI)
 local StandDecks = require(Shared.Combat.StandDecks)
 local CardStats = require(Shared.Rules.CardStats)
 local AbilityConfig = require(Shared.Config.AbilityConfig)
+local BasicHeroConfig = require(Shared.Config.Heroes.BasicHeroConfig)
 local TrainingConfig = require(Shared.Config.TrainingConfig)
 local TeleportConfig = require(Shared.Config.TeleportConfig)
 local ShopConfig = require(Shared.Config.ShopConfig)
@@ -1112,6 +1113,15 @@ AttackSec:AddToggle({
 				CharacterAnimations.Play = origCharAnimPlay
 			end
 		end
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "Smart Optimal Move (Boss DPS)",
+	Description = "Сам вычисляет скилл с макс. DPS для текущего стенда и бьёт им босса (с ожиданием CastLock)",
+	Default = false,
+	Callback = function(state)
+		smartBossAttack = state
 	end,
 })
 
@@ -2431,6 +2441,9 @@ end
 --                              LOOPS                                    --
 -- ===================================================================== --
 
+local smartBossAttack = false
+local bestMoveCache: { [string]: string } = {}
+
 local function getMoveMeta(moveId: string): (number, boolean)
 	if AbilityConfig and AbilityConfig.Get then
 		local ok, def = pcall(AbilityConfig.Get, moveId)
@@ -2442,11 +2455,58 @@ local function getMoveMeta(moveId: string): (number, boolean)
 	return 0.25, true
 end
 
+local function estimateMoveDps(moveId: string): number
+	local lock = getMoveMeta(moveId)
+	local moves = BasicHeroConfig and BasicHeroConfig.Moves
+	local m = moves and moves[moveId]
+	if type(m) ~= "table" then
+		return 1 / math.max(lock, 0.15)
+	end
+	local dmg = tonumber(m.Damage) or 0
+	local finalDmg = tonumber(m.FinalDamage) or 0
+	local count = tonumber(m.Count) or tonumber(m.Hits) or tonumber(m.Ticks)
+	local totalDmg = 0
+	if count and count > 0 then
+		totalDmg = dmg * count + finalDmg
+	elseif type(m.Interval) == "number" and m.Interval > 0 then
+		local estHits = math.max(1, math.floor((lock * 0.75) / m.Interval))
+		totalDmg = dmg * estHits + finalDmg
+	else
+		totalDmg = dmg + finalDmg
+	end
+	return totalDmg / math.max(lock, 0.15)
+end
+
+local function getBestDpsMove(standId: string): string?
+	if bestMoveCache[standId] then
+		return bestMoveCache[standId]
+	end
+	local deck = StandDecks and StandDecks[standId]
+	if not deck then
+		return nil
+	end
+	local bestId: string? = deck.Primary
+	local bestDps = -1
+	for _, moveId in ipairs({ deck.Primary, deck[1] and deck[1].Id, deck[2] and deck[2].Id, deck[3] and deck[3].Id }) do
+		if type(moveId) == "string" and moveId ~= "" then
+			local dps = estimateMoveDps(moveId)
+			if dps > bestDps then
+				bestDps = dps
+				bestId = moveId
+			end
+		end
+	end
+	if bestId then
+		bestMoveCache[standId] = bestId
+	end
+	return bestId
+end
+
 -- Auto M1 & Skills
 task.spawn(function()
 	local useAbility = Remotes:FindFirstChild("UseAbility")
 	while running do
-		if (autoM1Enabled or autoSkillsEnabled or autoTPToEnemy) and useAbility then
+		if (autoM1Enabled or autoSkillsEnabled or autoTPToEnemy or smartBossAttack) and useAbility then
 			local hrp = getHRP()
 			local standId = getEquippedStand()
 			if hrp and standId then
@@ -2496,18 +2556,27 @@ task.spawn(function()
 						end
 
 						local movesQueue: { string } = {}
-						if autoSkillsEnabled and skillsMode == "Remote" then
-							for slot = 1, 3 do
-								if selectedSkillSlots[slot] then
-									local move = deck[slot]
-									if move and move.Id then
-										table.insert(movesQueue, move.Id)
+						local isBossTarget = target.Model and target.Model:GetAttribute("Boss") == true
+						local useSmartOptimal = smartBossAttack and (isBossTarget or not (autoM1Enabled or autoSkillsEnabled))
+						if useSmartOptimal then
+							local bestMove = getBestDpsMove(standId)
+							if bestMove then
+								table.insert(movesQueue, bestMove)
+							end
+						else
+							if autoSkillsEnabled and skillsMode == "Remote" then
+								for slot = 1, 3 do
+									if selectedSkillSlots[slot] then
+										local move = deck[slot]
+										if move and move.Id then
+											table.insert(movesQueue, move.Id)
+										end
 									end
 								end
 							end
-						end
-						if autoM1Enabled and deck.Primary then
-							table.insert(movesQueue, deck.Primary)
+							if autoM1Enabled and deck.Primary then
+								table.insert(movesQueue, deck.Primary)
+							end
 						end
 
 						if #movesQueue > 0 then
@@ -2517,14 +2586,14 @@ task.spawn(function()
 								end
 								local tPos = tEnemy.Position
 								for _, moveId in ipairs(movesQueue) do
-									if not running or not (autoM1Enabled or autoSkillsEnabled) then
+									if not running or not (autoM1Enabled or autoSkillsEnabled or smartBossAttack) then
 										break
 									end
 									local castLock, isPredict = getMoveMeta(moveId)
 									pcall(function()
 										useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
 									end)
-									if hyperBurstEnabled then
+									if hyperBurstEnabled or useSmartOptimal then
 										task.wait(castLock + 0.02)
 									end
 								end
