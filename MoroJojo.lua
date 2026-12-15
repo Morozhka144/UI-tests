@@ -1321,9 +1321,14 @@ AFKSec:AddDropdown({
 	end,
 })
 
+local afkZoneOptions: { string } = { "Auto: Last Unlocked", "Auto: Second-to-Last Unlocked" }
+for _, zName in ipairs(ZoneList) do
+	table.insert(afkZoneOptions, zName)
+end
+
 AFKSec:AddDropdown({
 	Name = "AFK Target Zone",
-	Options = ZoneList,
+	Options = afkZoneOptions,
 	Default = afkZoneName,
 	Callback = function(val)
 		afkZoneName = val
@@ -3021,6 +3026,37 @@ table.insert(extraConnections, LocalPlayer.Idled:Connect(function()
 	end)
 end))
 
+local function resolveAfkAreaKey(): string?
+	local offsetFromEnd: number? = nil
+	if afkZoneName == "Auto: Last Unlocked" then
+		offsetFromEnd = 0
+	elseif afkZoneName == "Auto: Second-to-Last Unlocked" then
+		offsetFromEnd = 1
+	end
+	if offsetFromEnd == nil then
+		return ZoneByName[afkZoneName]
+	end
+	local data = PlayerState and PlayerState.Data
+	local gates = data and data.Gates
+	local unlocked: { string } = {}
+	for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
+		if z.Gate == "Tutorial" or (type(gates) == "table" and gates[z.Gate] == true) then
+			table.insert(unlocked, z.Area)
+		end
+	end
+	if data and data.World2Revealed then
+		for _, z in ipairs(TeleportConfig.WORLD2 or {}) do
+			if z.Gate == "Harbor" or (type(gates) == "table" and gates[z.Gate] == true) then
+				table.insert(unlocked, z.Area)
+			end
+		end
+	end
+	if #unlocked == 0 then
+		return nil
+	end
+	return unlocked[math.max(1, #unlocked - offsetFromEnd)]
+end
+
 -- AFK Farm Supervisor Loop (Подземный Ghost 8 стадов + возврат в зону/тренажёрку после смерти или сдачи руды)
 task.spawn(function()
 	while running do
@@ -3037,7 +3073,7 @@ task.spawn(function()
 				if afkMode == "Zone Farm (Mobs + Ores)" then
 					ignoreBosses = afkIgnoreBosses
 					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
-						local areaKey = ZoneByName[afkZoneName]
+						local areaKey = resolveAfkAreaKey()
 						local curZone = getZoneUnder(hrp.Position)
 						if areaKey and curZone ~= areaKey then
 							local pPos = getAreaTeleportPos(areaKey)
