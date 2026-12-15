@@ -1299,6 +1299,7 @@ AFKSec:AddToggle({
 	end,
 })
 
+do
 local TrainSec = FarmRight:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
 
 TrainSec:AddToggle({
@@ -1343,6 +1344,7 @@ TrainSec:AddToggle({
 		end
 	end,
 })
+end
 
 local OresSec = OresLeft:CreateSection({ Name = "Ores, Pickup & Bank", Icon = "gem", Collapsible = true })
 
@@ -1413,6 +1415,7 @@ OresSec:AddToggle({
 	end,
 })
 
+do
 local SellOresSec = OresSellRight:CreateSection({ Name = "Sell Ores", Icon = "coins", Collapsible = true })
 
 SellOresSec:AddToggle({
@@ -1461,6 +1464,7 @@ SellOresSec:AddButton({
 		end
 	end,
 })
+end
 
 local ForgeSec = OresRight:CreateSection({ Name = "Forge & Arrows", Icon = "sparkles", Collapsible = true })
 
@@ -1725,6 +1729,7 @@ local function sellWeakArmorOnce()
 	end
 end
 
+do
 local ArmorSec = ArmorRight:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
 
 ArmorSec:AddToggle({
@@ -1783,7 +1788,9 @@ ArmorSec:AddToggle({
 		autoSellWeakArmor = state
 	end,
 })
+end
 
+do
 local RewardsSec = FarmProgRight:CreateSection({ Name = "Quests, Daily & Stands", Icon = "gift", Collapsible = true })
 
 RewardsSec:AddToggle({
@@ -1826,7 +1833,9 @@ RewardsSec:AddToggle({
 		autoFuseAll = state
 	end,
 })
+end
 
+do
 local UpgradesSec = FarmProgLeft:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
 
 UpgradesSec:AddToggle({
@@ -1862,6 +1871,7 @@ UpgradesSec:AddToggle({
 		autoClaimIndex = state
 	end,
 })
+end
 
 local EggList: { string } = {}
 local EggByName: { [string]: any } = {}
@@ -2090,6 +2100,7 @@ local function usePotionsOnce()
 	end
 end
 
+do
 local PotionsSec = PetsRight:CreateSection({ Name = "Potions (Auto Buy & Use)", Icon = "flask-conical", Collapsible = true })
 
 PotionsSec:AddToggle({
@@ -2135,6 +2146,7 @@ PotionsSec:AddButton({
 		task.spawn(usePotionsOnce)
 	end,
 })
+end
 
 local function getAreaTeleportPos(areaKey: string): Vector3?
 	local worlds = workspace:FindFirstChild("Worlds")
