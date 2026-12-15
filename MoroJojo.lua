@@ -1224,6 +1224,7 @@ local ArmorRight = OresForgeSub:Column("right")
 local PetsLeft = PetsTab:Column("left")
 local PetsRight = PetsTab:Column("right")
 
+do
 local AFKSec = FarmLeft:CreateSection({ Name = "AFK Farm Mode", Icon = "cpu", Collapsible = true })
 
 local blackScreenGui: ScreenGui? = nil
@@ -1353,6 +1354,7 @@ AFKSec:AddToggle({
 		end)
 	end,
 })
+end
 
 do
 local TrainSec = FarmRight:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
@@ -3263,6 +3265,7 @@ end)
 -- ===================================================================== --
 --                          PROFILE & SETTINGS                           --
 -- ===================================================================== --
+do
 local ProfileSec = Window:GetProfileTab():Column("left"):CreateSection({ Name = "Session Stats", Icon = "activity" })
 ProfileSec:AddStat({
 	Name = "Equipped Stand",
@@ -3300,6 +3303,7 @@ ProfileSec:AddStat({
 		return unlockPassesActive and '<font color="#3CDC82">UNLOCKED</font>' or "off"
 	end,
 })
+end
 
 Window:AddSettingsTab()
 
