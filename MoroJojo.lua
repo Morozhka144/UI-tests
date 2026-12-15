@@ -1401,6 +1401,7 @@ TrainSec:AddToggle({
 })
 end
 
+do
 local OresSec = OresLeft:CreateSection({ Name = "Ores, Pickup & Bank", Icon = "gem", Collapsible = true })
 
 OresSec:AddToggle({
@@ -1469,6 +1470,7 @@ OresSec:AddToggle({
 		autoOpenBossChests = state
 	end,
 })
+end
 
 do
 local SellOresSec = OresSellRight:CreateSection({ Name = "Sell Ores", Icon = "coins", Collapsible = true })
