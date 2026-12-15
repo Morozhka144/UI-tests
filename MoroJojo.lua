@@ -946,7 +946,7 @@ local Window = Library:CreateWindow({
 
 Window:AddTabLabel("Main")
 local CombatTab = Window:CreateTab({ Name = "Combat & Dodge", Icon = "swords" })
-local FarmTab = Window:CreateTab({ Name = "Training & Gear", Icon = "flame" })
+local FarmTab = Window:CreateTab({ Name = "AFK & Training", Icon = "flame" })
 local OresTab = Window:CreateTab({ Name = "Ores & Forge", Icon = "gem" })
 Window:AddTabLabel("Pets & Extras")
 local PetsTab = Window:CreateTab({ Name = "Pets & Potions", Icon = "egg" })
@@ -1175,11 +1175,23 @@ DodgeSec:AddSlider({
 	end,
 })
 
--- Tab 2: Training & Gear / Ores & Forge / Pets & Potions
-local FarmLeft = FarmTab:Column("left")
-local FarmRight = FarmTab:Column("right")
-local OresLeft = OresTab:Column("left")
-local OresRight = OresTab:Column("right")
+-- Tab 2: AFK & Training (SubTabs)
+local FarmAfkSub = FarmTab:SubTab({ Name = "AFK & Training", Icon = "cpu" })
+local FarmProgSub = FarmTab:SubTab({ Name = "Upgrades & Quests", Icon = "trending-up" })
+local FarmLeft = FarmAfkSub:Column("left")
+local FarmRight = FarmAfkSub:Column("right")
+local FarmProgLeft = FarmProgSub:Column("left")
+local FarmProgRight = FarmProgSub:Column("right")
+
+-- Tab 3: Ores & Forge (SubTabs)
+local OresMainSub = OresTab:SubTab({ Name = "Ores & Selling", Icon = "gem" })
+local OresForgeSub = OresTab:SubTab({ Name = "Forge & Gear", Icon = "hammer" })
+local OresLeft = OresMainSub:Column("left")
+local OresSellRight = OresMainSub:Column("right")
+local OresRight = OresForgeSub:Column("left")
+local ArmorRight = OresForgeSub:Column("right")
+
+-- Tab 4: Pets & Potions
 local PetsLeft = PetsTab:Column("left")
 local PetsRight = PetsTab:Column("right")
 
@@ -1285,7 +1297,7 @@ AFKSec:AddToggle({
 	end,
 })
 
-local TrainSec = FarmLeft:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
+local TrainSec = FarmRight:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
 
 TrainSec:AddToggle({
 	Name = "Auto TP Best Training Bag",
@@ -1392,6 +1404,16 @@ OresSec:AddButton({
 })
 
 OresSec:AddToggle({
+	Name = "Auto Open Boss Chests",
+	Default = false,
+	Callback = function(state)
+		autoOpenBossChests = state
+	end,
+})
+
+local SellOresSec = OresSellRight:CreateSection({ Name = "Sell Ores", Icon = "coins", Collapsible = true })
+
+SellOresSec:AddToggle({
 	Name = "Auto Sell Selected Rarities",
 	Description = "Автоматически продаёт руду выбранных редкостей из ForgeShards",
 	Default = false,
@@ -1400,7 +1422,7 @@ OresSec:AddToggle({
 	end,
 })
 
-OresSec:AddMultiDropdown({
+SellOresSec:AddMultiDropdown({
 	Name = "Rarities to Sell",
 	Options = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" },
 	Max = 12,
@@ -1412,7 +1434,7 @@ OresSec:AddMultiDropdown({
 	end,
 })
 
-OresSec:AddButton({
+SellOresSec:AddButton({
 	Name = "Sell Selected Rarities Now",
 	Callback = function()
 		task.spawn(function()
@@ -1425,11 +1447,16 @@ OresSec:AddButton({
 	end,
 })
 
-OresSec:AddToggle({
-	Name = "Auto Open Boss Chests",
-	Default = false,
-	Callback = function(state)
-		autoOpenBossChests = state
+SellOresSec:AddButton({
+	Name = "Sell All Ores Now",
+	Callback = function()
+		if Remotes:FindFirstChild("SellAll") then
+			task.spawn(function()
+				pcall(function()
+					Remotes.SellAll:InvokeServer()
+				end)
+			end)
+		end
 	end,
 })
 
@@ -1696,7 +1723,7 @@ local function sellWeakArmorOnce()
 	end
 end
 
-local ArmorSec = FarmRight:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
+local ArmorSec = ArmorRight:CreateSection({ Name = "Armor (Forge, Equip & Sell)", Icon = "shield", Collapsible = true })
 
 ArmorSec:AddToggle({
 	Name = "Auto Forge Armor",
@@ -1755,7 +1782,7 @@ ArmorSec:AddToggle({
 	end,
 })
 
-local RewardsSec = FarmRight:CreateSection({ Name = "Quests, Daily & Gear", Icon = "gift", Collapsible = true })
+local RewardsSec = FarmProgRight:CreateSection({ Name = "Quests, Daily & Stands", Icon = "gift", Collapsible = true })
 
 RewardsSec:AddToggle({
 	Name = "Auto Claim Quests",
@@ -1798,20 +1825,7 @@ RewardsSec:AddToggle({
 	end,
 })
 
-RewardsSec:AddButton({
-	Name = "Sell All Ores Now",
-	Callback = function()
-		if Remotes:FindFirstChild("SellAll") then
-			task.spawn(function()
-				pcall(function()
-					Remotes.SellAll:InvokeServer()
-				end)
-			end)
-		end
-	end,
-})
-
-local UpgradesSec = FarmLeft:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
+local UpgradesSec = FarmProgLeft:CreateSection({ Name = "Upgrades & Progression", Icon = "trending-up", Collapsible = true })
 
 UpgradesSec:AddToggle({
 	Name = "Auto Buy Ore Upgrades",
@@ -2120,9 +2134,13 @@ PotionsSec:AddButton({
 	end,
 })
 
--- Tab 3: Passes & Misc
-local ExpLeft = ExploitsTab:Column("left")
-local ExpRight = ExploitsTab:Column("right")
+-- Tab 5: Passes & Misc (SubTabs)
+local ExpMoveSub = ExploitsTab:SubTab({ Name = "Teleports & Ghost", Icon = "ghost" })
+local ExpMiscSub = ExploitsTab:SubTab({ Name = "Passes & Traits", Icon = "crown" })
+local ExpMoveLeft = ExpMoveSub:Column("left")
+local ExpRight = ExpMoveSub:Column("right")
+local ExpLeft = ExpMiscSub:Column("left")
+local ExpTraitRight = ExpMiscSub:Column("right")
 
 local PassSec = ExpLeft:CreateSection({ Name = "Gamepasses & Donations", Icon = "crown", Collapsible = true })
 
@@ -2164,7 +2182,7 @@ if TraitConfig and type(TraitConfig.TRAITS) == "table" then
 	end
 end
 
-local TraitSec = ExpLeft:CreateSection({ Name = "Stand Traits (Auto Roll)", Icon = "sparkles", Collapsible = true })
+local TraitSec = ExpTraitRight:CreateSection({ Name = "Stand Traits (Auto Roll)", Icon = "sparkles", Collapsible = true })
 
 TraitSec:AddToggle({
 	Name = "Auto Roll Trait",
@@ -2207,9 +2225,9 @@ TraitSec:AddButton({
 	end,
 })
 
-local MoveSec = ExpRight:CreateSection({ Name = "Movement, Teleports & Ghost", Icon = "ghost", Collapsible = true })
+local TeleportSec = ExpMoveLeft:CreateSection({ Name = "Zone Teleports", Icon = "map-pin", Collapsible = true })
 
-MoveSec:AddDropdown({
+TeleportSec:AddDropdown({
 	Name = "Zone Teleport",
 	Options = ZoneList,
 	Default = selectedZoneName,
@@ -2253,7 +2271,7 @@ local function getAreaTeleportPos(areaKey: string): Vector3?
 	return nil
 end
 
-MoveSec:AddButton({
+TeleportSec:AddButton({
 	Name = "Teleport to Selected Zone",
 	Callback = function()
 		local areaKey = ZoneByName[selectedZoneName]
@@ -2276,7 +2294,7 @@ MoveSec:AddButton({
 	end,
 })
 
-MoveSec:AddButton({
+TeleportSec:AddButton({
 	Name = "TP to Spawn",
 	Description = "Телепорт на спавн (BaseSpawn / World2Spawn)",
 	Callback = function()
@@ -2295,6 +2313,8 @@ MoveSec:AddButton({
 		hrp.AssemblyLinearVelocity = Vector3.zero
 	end,
 })
+
+local MoveSec = ExpRight:CreateSection({ Name = "Movement & Ghost", Icon = "ghost", Collapsible = true })
 
 MoveSec:AddToggle({
 	Name = "Custom WalkSpeed",
