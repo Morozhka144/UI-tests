@@ -464,38 +464,43 @@ end
 
 local function tpToBestTrainingStation(): boolean
 	local hrp = getHRP()
-	if not hrp or not TrainingConfig or not TrainingConfig.StationsFolder then
+	if not hrp or not TrainingConfig then
 		return false
 	end
-	local folder = TrainingConfig.StationsFolder()
-	if not folder then
+	local folders = if TrainingConfig.StationsFolders
+		then TrainingConfig.StationsFolders()
+		elseif TrainingConfig.StationsFolder and TrainingConfig.StationsFolder() then { TrainingConfig.StationsFolder() }
+		else {}
+	if #folders == 0 then
 		return false
 	end
 	local rebirths = (PlayerState and PlayerState.Data and tonumber(PlayerState.Data.Rebirths)) or 0
 	local bestPart: Instance? = nil
 	local bestMult = -1
 
-	for _, st in ipairs(folder:GetChildren()) do
-		local paid = st:GetAttribute("PaidBag")
-		local mult = tonumber(st:GetAttribute("Multiplier")) or 0
-		local unlocked = false
-		if paid then
-			if not unlockPassesActive then
-				local passes = PlayerState and PlayerState.Data and PlayerState.Data.Passes
-				unlocked = type(passes) == "table" and passes[paid] == true
-				if unlocked and TrainingConfig.PaidBags and TrainingConfig.PaidBags[paid] then
-					mult = 999999 + (TrainingConfig.PaidBags[paid].Multiplier or 1)
+	for _, folder in ipairs(folders) do
+		for _, st in ipairs(folder:GetChildren()) do
+			local paid = st:GetAttribute("PaidBag")
+			local mult = tonumber(st:GetAttribute("Multiplier")) or 0
+			local unlocked = false
+			if paid then
+				if not unlockPassesActive then
+					local passes = PlayerState and PlayerState.Data and PlayerState.Data.Passes
+					unlocked = type(passes) == "table" and passes[paid] == true
+					if unlocked and TrainingConfig.PaidBags and TrainingConfig.PaidBags[paid] then
+						mult = 999999 + (TrainingConfig.PaidBags[paid].Multiplier or 1)
+					end
+				end
+			elseif mult > 0 and TrainingConfig.RequiredRebirths then
+				local req = TrainingConfig.RequiredRebirths(mult)
+				if type(req) == "number" and rebirths >= req then
+					unlocked = true
 				end
 			end
-		elseif mult > 0 and TrainingConfig.RequiredRebirths then
-			local req = TrainingConfig.RequiredRebirths(mult)
-			if type(req) == "number" and rebirths >= req then
-				unlocked = true
+			if unlocked and mult > bestMult then
+				bestMult = mult
+				bestPart = st
 			end
-		end
-		if unlocked and mult > bestMult then
-			bestMult = mult
-			bestPart = st
 		end
 	end
 
