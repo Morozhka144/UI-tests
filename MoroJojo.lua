@@ -96,6 +96,10 @@ local attackTargets: { [string]: boolean } = {
 local attackSpeedLevel = 7
 local attackRange = 65
 local autoTPToEnemy = false
+local noCooldownsEnabled = false
+local hyperBurstEnabled = false
+local hyperBurstCount = 5
+local multiTargetAttack = false
 
 -- Dodge
 local autoDodge = false
@@ -1005,6 +1009,47 @@ AttackSec:AddToggle({
 	end,
 })
 
+AttackSec:AddToggle({
+	Name = "No Skill Cooldowns (Client)",
+	Description = "Отключает КД способностей и M1 в AbilityController (CooldownsEnabled = false)",
+	Default = false,
+	Callback = function(state)
+		noCooldownsEnabled = state
+		pcall(function()
+			workspace:SetAttribute("CooldownsEnabled", not state)
+		end)
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "Hyper Burst (Zero-CD Spam)",
+	Description = "Спамит пакеты UseAbility пачками за тик (сервер не проверяет КД скиллов и M1)",
+	Default = false,
+	Callback = function(state)
+		hyperBurstEnabled = state
+	end,
+})
+
+AttackSec:AddSlider({
+	Name = "Burst Hits per Cycle",
+	Min = 1,
+	Max = 10,
+	Default = 5,
+	Suffix = "x",
+	Callback = function(val)
+		hyperBurstCount = math.clamp(math.round(tonumber(val) or 5), 1, 10)
+	end,
+})
+
+AttackSec:AddToggle({
+	Name = "Multi-Target Attack",
+	Description = "Бьёт до 5 врагов в радиусе атаки за один цикл вместо одной цели",
+	Default = false,
+	Callback = function(state)
+		multiTargetAttack = state
+	end,
+})
+
 local DodgeSec = CombatRight:CreateSection({ Name = "Auto Dodge", Icon = "shield", Collapsible = true })
 
 DodgeSec:AddToggle({
@@ -1030,8 +1075,8 @@ DodgeSec:AddToggle({
 })
 
 DodgeSec:AddToggle({
-	Name = "Block Melee Hits (Godmode)",
-	Description = "Блокирует клиентский урон от атак мобов (EnemyClaim)",
+	Name = "Full Godmode (No Hit & No Stun)",
+	Description = "Блокирует весь урон и станы врагов/боссов (EnemyClaim + EnemyHurtMe)",
 	Default = false,
 	Callback = function(state)
 		blockMeleeHits = state
@@ -2273,32 +2318,61 @@ task.spawn(function()
 
 					local deck = StandDecks and StandDecks[standId]
 					if deck then
-						if autoM1Enabled and deck.Primary then
-							pcall(function()
-								useAbility:FireServer(standId, deck.Primary, target.Position, true, PredictedCast.NextCastId())
-							end)
-						end
-						if autoSkillsEnabled then
-							if skillsMode == "Remote" then
-								for slot = 1, 3 do
-									local move = deck[slot]
-									if move and move.Id then
-										pcall(function()
-											useAbility:FireServer(standId, move.Id, target.Position, true, PredictedCast.NextCastId())
-										end)
+						local hitList = {}
+						if multiTargetAttack then
+							for _, e in ipairs(enemies) do
+								if e and e.Position and (not autoTPToEnemy or type(myZone) ~= "string" or ZoneLocator.Under(e.Position) == myZone) then
+									if (e.Position - hrp.Position).Magnitude <= attackRange then
+										table.insert(hitList, e)
+										if #hitList >= 5 then
+											break
+										end
 									end
 								end
-							elseif type(firesignal) == "function" then
-								local pg = LocalPlayer:FindFirstChild("PlayerGui")
-								local stud = pg and pg:FindFirstChild("StudUI")
-								local root = stud and stud:FindFirstChild("Root")
-								local abFrame = root and root:FindFirstChild("Abilities")
-								if abFrame then
-									for _, btnName in ipairs({ "Ability1", "Ability2", "Ability3", "Ability4" }) do
-										local btn = abFrame:FindFirstChild(btnName)
-										if btn and btn:IsA("GuiButton") and btn.Visible then
-											pcall(firesignal, btn.Activated)
+							end
+						end
+						if #hitList == 0 then
+							hitList[1] = target
+						end
+
+						local bursts = if hyperBurstEnabled then hyperBurstCount else 1
+						for _, tEnemy in ipairs(hitList) do
+							if not running then
+								break
+							end
+							local tPos = tEnemy.Position
+							for b = 1, bursts do
+								if autoM1Enabled and deck.Primary then
+									pcall(function()
+										useAbility:FireServer(standId, deck.Primary, tPos, true, PredictedCast.NextCastId())
+									end)
+								end
+								if autoSkillsEnabled and skillsMode == "Remote" then
+									for slot = 1, 3 do
+										local move = deck[slot]
+										if move and move.Id then
+											pcall(function()
+												useAbility:FireServer(standId, move.Id, tPos, true, PredictedCast.NextCastId())
+											end)
 										end
+									end
+								end
+								if b < bursts then
+									task.wait(0.01)
+								end
+							end
+						end
+
+						if autoSkillsEnabled and skillsMode ~= "Remote" and type(firesignal) == "function" then
+							local pg = LocalPlayer:FindFirstChild("PlayerGui")
+							local stud = pg and pg:FindFirstChild("StudUI")
+							local root = stud and stud:FindFirstChild("Root")
+							local abFrame = root and root:FindFirstChild("Abilities")
+							if abFrame then
+								for _, btnName in ipairs({ "Ability1", "Ability2", "Ability3", "Ability4" }) do
+									local btn = abFrame:FindFirstChild(btnName)
+									if btn and btn:IsA("GuiButton") and btn.Visible then
+										pcall(firesignal, btn.Activated)
 									end
 								end
 							end
@@ -2306,7 +2380,8 @@ task.spawn(function()
 					end
 				end
 			end
-			task.wait(math.max(0.05, 0.52 - attackSpeedLevel * 0.05))
+			local baseDelay = math.max(0.05, 0.52 - attackSpeedLevel * 0.05)
+			task.wait(if hyperBurstEnabled then math.max(0.03, baseDelay * 0.4) else baseDelay)
 		else
 			task.wait(0.25)
 		end
@@ -2359,15 +2434,16 @@ table.insert(extraConnections, RunService.Heartbeat:Connect(function()
 	end
 end))
 
--- Anti-EnemyClaim hook (Godmode против мили/хитов врагов)
+-- Anti-EnemyClaim + Anti-EnemyHurtMe hook (Full Godmode + Anti-Stun)
 if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 	pcall(function()
 		local enemyClaim = Remotes:FindFirstChild("EnemyClaim")
+		local enemyHurtMe = Remotes:FindFirstChild("EnemyHurtMe")
 		local oldNamecall: any = nil
 		oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 			if running and blockMeleeHits and not checkcaller() then
 				local method = getnamecallmethod()
-				if method == "FireServer" and self == enemyClaim then
+				if method == "FireServer" and (self == enemyClaim or self == enemyHurtMe) then
 					return nil
 				end
 			end
@@ -2691,6 +2767,11 @@ Window:AddSettingsTab()
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
 	running = false
+	if noCooldownsEnabled then
+		pcall(function()
+			workspace:SetAttribute("CooldownsEnabled", true)
+		end)
+	end
 	pcall(function()
 		RunService:Set3dRenderingEnabled(true)
 	end)
