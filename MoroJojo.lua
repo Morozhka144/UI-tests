@@ -50,6 +50,7 @@ end
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
@@ -72,6 +73,7 @@ local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
 local StandDecks = require(Shared.Combat.StandDecks)
+local CardStats = require(Shared.Rules.CardStats)
 local AbilityConfig = require(Shared.Config.AbilityConfig)
 local TrainingConfig = require(Shared.Config.TrainingConfig)
 local TeleportConfig = require(Shared.Config.TeleportConfig)
@@ -125,6 +127,11 @@ local activeDodges = 0
 -- Farm & Progression
 local autoTPBestTrain = false
 local autoRebirth = false
+local autoBestGearEnabled = false
+local activeGearZone: string? = nil
+local savedPrevStand: string? = nil
+local savedPrevArmor: { [string]: string } = {}
+local restorePreviousGear: () -> ()
 local autoClaimQuests = false
 local autoClaimDaily = false
 local autoCollectOffline = false
@@ -1308,6 +1315,18 @@ TrainSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoRebirth = state
+	end,
+})
+
+TrainSec:AddToggle({
+	Name = "Auto Gear (Train / Forge)",
+	Description = "В тренажёрке: макс. уровень стенда + броня на Power; в кузне: макс. Luck чар + броня на Luck; при выходе возвращает прежние",
+	Default = false,
+	Callback = function(state)
+		autoBestGearEnabled = state
+		if not state and activeGearZone ~= nil and restorePreviousGear then
+			task.spawn(restorePreviousGear)
+		end
 	end,
 })
 
@@ -2805,6 +2824,204 @@ task.spawn(function()
 				end
 			end
 			task.wait(1.0)
+		else
+			task.wait(0.5)
+		end
+	end
+end)
+
+-- ===================================================================== --
+--                      AUTO BEST GEAR (TRAIN / FORGE)                   --
+-- ===================================================================== --
+local function getTraitLuckBonus(traitId: string?): number
+	if type(traitId) ~= "string" or traitId == "" or not TraitConfig or type(TraitConfig.TRAITS) ~= "table" then
+		return 0
+	end
+	for _, t in ipairs(TraitConfig.TRAITS) do
+		if t.id == traitId or t.Id == traitId or t.name == traitId or t.Name == traitId then
+			return tonumber(t.effects and t.effects.Luck) or 0
+		end
+	end
+	return 0
+end
+
+local function getBestLevelStand(): string?
+	local cards = PlayerState and PlayerState.Data and PlayerState.Data.Cards
+	if type(cards) ~= "table" then
+		return nil
+	end
+	local bestId: string? = nil
+	local bestLevel = -1
+	local bestPower = -1
+	for standId, entry in pairs(cards) do
+		if type(entry) == "table" and (entry.Count or 1) > 0 and StandDecks[standId] then
+			local lvl = tonumber(entry.Level) or 1
+			local pwr = if CardStats and CardStats.Power then (tonumber(CardStats.Power(standId, lvl, cards)) or 0) else 0
+			if lvl > bestLevel or (lvl == bestLevel and pwr > bestPower) then
+				bestLevel = lvl
+				bestPower = pwr
+				bestId = standId
+			end
+		end
+	end
+	return bestId
+end
+
+local function getBestLuckTraitStand(): string?
+	local data = PlayerState and PlayerState.Data
+	local cards = data and data.Cards
+	local byStand = data and data.Trait and data.Trait.ByStand
+	if type(cards) ~= "table" or type(byStand) ~= "table" then
+		return nil
+	end
+	local bestId: string? = nil
+	local bestLuck = 0
+	local bestLevel = -1
+	for standId, entry in pairs(cards) do
+		if type(entry) == "table" and (entry.Count or 1) > 0 and StandDecks[standId] then
+			local luck = getTraitLuckBonus(byStand[standId])
+			local lvl = tonumber(entry.Level) or 1
+			if luck > bestLuck or (luck > 0 and luck == bestLuck and lvl > bestLevel) then
+				bestLuck = luck
+				bestLevel = lvl
+				bestId = standId
+			end
+		end
+	end
+	return bestId
+end
+
+local function getBestArmorForStat(statKey: string): { [string]: string }
+	local out: { [string]: string } = {}
+	local items = PlayerState and PlayerState.Data and PlayerState.Data.Armor and PlayerState.Data.Armor.Items
+	if type(items) ~= "table" then
+		return out
+	end
+	local bestVal: { [string]: number } = {}
+	for itemId, item in pairs(items) do
+		if type(item) == "table" and item.K == statKey and type(item.S) == "string" then
+			local v = tonumber(item.V) or 0
+			if v > (bestVal[item.S] or -1) then
+				bestVal[item.S] = v
+				out[item.S] = itemId
+			end
+		end
+	end
+	return out
+end
+
+local function equipStandById(targetId: string?)
+	if type(targetId) ~= "string" or targetId == "" then
+		return
+	end
+	local cur = getEquippedStand()
+	if cur == targetId then
+		return
+	end
+	local equipRemote = Remotes:FindFirstChild("Equip")
+	if equipRemote and equipRemote:IsA("RemoteFunction") then
+		pcall(function()
+			equipRemote:InvokeServer(targetId)
+		end)
+	end
+end
+
+local function wearArmorMap(targetMap: { [string]: string })
+	local wearRemote = Remotes:FindFirstChild("WearArmor")
+	if not (wearRemote and wearRemote:IsA("RemoteFunction")) then
+		return
+	end
+	local worn = PlayerState and PlayerState.Data and PlayerState.Data.Armor and PlayerState.Data.Armor.Worn
+	for _, armorId in pairs(targetMap) do
+		if type(armorId) == "string" and armorId ~= "" then
+			local alreadyWorn = false
+			if type(worn) == "table" then
+				for _, wId in pairs(worn) do
+					if wId == armorId then
+						alreadyWorn = true
+						break
+					end
+				end
+			end
+			if not alreadyWorn then
+				pcall(function()
+					wearRemote:InvokeServer(armorId)
+				end)
+			end
+		end
+	end
+end
+
+local function isInsideForgeZone(pos: Vector3): boolean
+	for _, hut in ipairs(CollectionService:GetTagged("ForgeHut")) do
+		if hut:IsDescendantOf(workspace) then
+			local sp = hut:FindFirstChild("ShopPart")
+			if sp and sp:IsA("BasePart") then
+				local lp = sp.CFrame:PointToObjectSpace(pos)
+				local half = sp.Size * 0.5
+				if math.abs(lp.X) <= half.X + 2 and math.abs(lp.Z) <= half.Z + 2 and math.abs(lp.Y) <= 14 then
+					return true
+				end
+			else
+				local ok, pivot = pcall(function()
+					return hut:GetPivot().Position
+				end)
+				if ok and pivot and (pos - pivot).Magnitude <= 20 then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+restorePreviousGear = function()
+	if savedPrevStand then
+		equipStandById(savedPrevStand)
+	end
+	if next(savedPrevArmor) ~= nil then
+		wearArmorMap(savedPrevArmor)
+	end
+	activeGearZone = nil
+	savedPrevStand = nil
+	table.clear(savedPrevArmor)
+end
+
+task.spawn(function()
+	while running do
+		if autoBestGearEnabled then
+			local hrp = getHRP()
+			if hrp then
+				local inTrain = type(LocalPlayer:GetAttribute("Training")) == "string" and LocalPlayer:GetAttribute("Training") ~= ""
+				local targetZone: string? = if inTrain then "Training" elseif isInsideForgeZone(hrp.Position) then "Forge" else nil
+				if targetZone ~= activeGearZone then
+					if activeGearZone == nil and targetZone ~= nil then
+						savedPrevStand = getEquippedStand()
+						table.clear(savedPrevArmor)
+						local worn = PlayerState and PlayerState.Data and PlayerState.Data.Armor and PlayerState.Data.Armor.Worn
+						if type(worn) == "table" then
+							for slot, id in pairs(worn) do
+								if type(id) == "string" and id ~= "" then
+									savedPrevArmor[slot] = id
+								end
+							end
+						end
+					end
+
+					if targetZone == "Training" then
+						activeGearZone = "Training"
+						equipStandById(getBestLevelStand())
+						wearArmorMap(getBestArmorForStat("Power"))
+					elseif targetZone == "Forge" then
+						activeGearZone = "Forge"
+						equipStandById(getBestLuckTraitStand())
+						wearArmorMap(getBestArmorForStat("Luck"))
+					else
+						restorePreviousGear()
+					end
+				end
+			end
+			task.wait(0.3)
 		else
 			task.wait(0.5)
 		end
