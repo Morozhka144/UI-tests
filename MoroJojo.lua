@@ -67,6 +67,7 @@ local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
 local StandDecks = require(Shared.Combat.StandDecks)
+local AbilityConfig = require(Shared.Config.AbilityConfig)
 local TrainingConfig = require(Shared.Config.TrainingConfig)
 local TeleportConfig = require(Shared.Config.TeleportConfig)
 local ShopConfig = require(Shared.Config.ShopConfig)
@@ -1048,22 +1049,11 @@ AttackSec:AddToggle({
 })
 
 AttackSec:AddToggle({
-	Name = "Hyper Burst (Zero-CD Spam)",
-	Description = "Спамит пакеты UseAbility пачками за тик (сервер не проверяет КД скиллов и M1)",
+	Name = "Zero-CD Skills (CastLock Sync)",
+	Description = "Спамит выбранные скиллы/M1 без КД, выжидая ровно CastLock чтобы не сбивать хиты",
 	Default = false,
 	Callback = function(state)
 		hyperBurstEnabled = state
-	end,
-})
-
-AttackSec:AddSlider({
-	Name = "Burst Hits per Cycle",
-	Min = 1,
-	Max = 10,
-	Default = 5,
-	Suffix = "x",
-	Callback = function(val)
-		hyperBurstCount = math.clamp(math.round(tonumber(val) or 5), 1, 10)
 	end,
 })
 
@@ -2308,6 +2298,17 @@ MoveSec:AddSlider({
 --                              LOOPS                                    --
 -- ===================================================================== --
 
+local function getMoveMeta(moveId: string): (number, boolean)
+	if AbilityConfig and AbilityConfig.Get then
+		local ok, def = pcall(AbilityConfig.Get, moveId)
+		if ok and type(def) == "table" then
+			local lock = if type(def.CastLock) == "number" and def.CastLock > 0 then def.CastLock else 0.25
+			return lock, def.Predict == true
+		end
+	end
+	return 0.25, true
+end
+
 -- Auto M1 & Skills
 task.spawn(function()
 	local useAbility = Remotes:FindFirstChild("UseAbility")
@@ -2361,32 +2362,38 @@ task.spawn(function()
 							hitList[1] = target
 						end
 
-						local bursts = if hyperBurstEnabled then hyperBurstCount else 1
-						for _, tEnemy in ipairs(hitList) do
-							if not running then
-								break
-							end
-							local tPos = tEnemy.Position
-							for b = 1, bursts do
-								if autoM1Enabled and deck.Primary then
-									pcall(function()
-										useAbility:FireServer(standId, deck.Primary, tPos, true, PredictedCast.NextCastId())
-									end)
-								end
-								if autoSkillsEnabled and skillsMode == "Remote" then
-									for slot = 1, 3 do
-										if selectedSkillSlots[slot] then
-											local move = deck[slot]
-											if move and move.Id then
-												pcall(function()
-													useAbility:FireServer(standId, move.Id, tPos, true, PredictedCast.NextCastId())
-												end)
-											end
-										end
+						local movesQueue: { string } = {}
+						if autoSkillsEnabled and skillsMode == "Remote" then
+							for slot = 1, 3 do
+								if selectedSkillSlots[slot] then
+									local move = deck[slot]
+									if move and move.Id then
+										table.insert(movesQueue, move.Id)
 									end
 								end
-								if b < bursts then
-									task.wait(0.01)
+							end
+						end
+						if autoM1Enabled and deck.Primary then
+							table.insert(movesQueue, deck.Primary)
+						end
+
+						if #movesQueue > 0 then
+							for _, tEnemy in ipairs(hitList) do
+								if not running then
+									break
+								end
+								local tPos = tEnemy.Position
+								for _, moveId in ipairs(movesQueue) do
+									if not running or not (autoM1Enabled or autoSkillsEnabled) then
+										break
+									end
+									local castLock, isPredict = getMoveMeta(moveId)
+									pcall(function()
+										useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
+									end)
+									if hyperBurstEnabled then
+										task.wait(castLock + 0.02)
+									end
 								end
 							end
 						end
@@ -2410,8 +2417,11 @@ task.spawn(function()
 					end
 				end
 			end
-			local baseDelay = math.max(0.05, 0.52 - attackSpeedLevel * 0.05)
-			task.wait(if hyperBurstEnabled then math.max(0.03, baseDelay * 0.4) else baseDelay)
+			if not hyperBurstEnabled then
+				task.wait(math.max(0.05, 0.52 - attackSpeedLevel * 0.05))
+			else
+				task.wait(0.02)
+			end
 		else
 			task.wait(0.25)
 		end
