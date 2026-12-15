@@ -52,6 +52,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -87,6 +88,7 @@ local telegraphConn: RBXScriptConnection? = nil
 local autoM1Enabled = false
 local autoSkillsEnabled = false
 local skillsMode = "Remote"
+local ignoreBosses = false
 local attackTargets: { [string]: boolean } = {
 	["Regular Mobs"] = true,
 	["Bosses"] = true,
@@ -150,6 +152,22 @@ local armorForgeSlot = "Coat"
 local armorForgeMode = "Cheapest Same Rarity"
 local autoEquipBestArmor = false
 local autoSellWeakArmor = false
+
+-- AFK Farm Mode
+local afkFarmEnabled = false
+local afkMode = "Zone Farm (Mobs + Ores)"
+local afkZoneName = "Park Outskirts"
+local afkIgnoreBosses = true
+local afkDisable3D = false
+
+local ZoneList: { string } = {}
+local ZoneByName: { [string]: string } = {}
+for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
+	table.insert(ZoneList, z.Name)
+	ZoneByName[z.Name] = z.Area
+end
+local selectedZoneName = ZoneList[1] or "Park Outskirts"
+afkZoneName = selectedZoneName
 
 -- Passes & Exploits
 local unlockPassesActive = false
@@ -222,7 +240,7 @@ local function getFilteredEnemies(origin: Vector3, maxDist: number): { any }
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			if not hum or hum.Health > 0 then
 				local isBoss = model:GetAttribute("Boss") == true
-				if (isBoss and attackTargets["Bosses"]) or (not isBoss and attackTargets["Regular Mobs"]) then
+				if not (ignoreBosses and isBoss) and ((isBoss and attackTargets["Bosses"]) or (not isBoss and attackTargets["Regular Mobs"])) then
 					table.insert(out, e)
 				end
 			end
@@ -526,6 +544,19 @@ local function isOreAllowedToPickup(oreName: string): boolean
 	return false
 end
 
+local function hasPendingTargetOres(): boolean
+	local lod = workspace:FindFirstChild("LocalOreDrops")
+	if not lod then
+		return false
+	end
+	for _, d in ipairs(lod:GetChildren()) do
+		if isOreAllowedToPickup(d.Name) then
+			return true
+		end
+	end
+	return false
+end
+
 local function pickupOres(nearbyOnly: boolean): number
 	local hrp = getHRP()
 	local lod = workspace:FindFirstChild("LocalOreDrops")
@@ -562,7 +593,8 @@ local function pickupOres(nearbyOnly: boolean): number
 				local dist = (pos - hrp.Position).Magnitude
 				if not nearbyOnly or dist <= math.max(pp.MaxActivationDistance + 8, 28) then
 					if not nearbyOnly and dist > pp.MaxActivationDistance then
-						hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+						local yOff = if isGhost then -ghostDepth else 3
+						hrp.CFrame = CFrame.new(pos + Vector3.new(0, yOff, 0))
 						hrp.AssemblyLinearVelocity = Vector3.zero
 						task.wait(0.06)
 					end
@@ -939,6 +971,15 @@ AttackSec:AddMultiDropdown({
 	end,
 })
 
+AttackSec:AddToggle({
+	Name = "Ignore Bosses",
+	Description = "Игнорирует боссов при авто-атаке и ТП к врагам",
+	Default = false,
+	Callback = function(state)
+		ignoreBosses = state
+	end,
+})
+
 AttackSec:AddSlider({
 	Name = "Attack Speed",
 	Min = 1,
@@ -1018,6 +1059,108 @@ local OresLeft = OresTab:Column("left")
 local OresRight = OresTab:Column("right")
 local PetsLeft = PetsTab:Column("left")
 local PetsRight = PetsTab:Column("right")
+
+local AFKSec = FarmLeft:CreateSection({ Name = "AFK Farm Mode", Icon = "cpu", Collapsible = true })
+
+local function setAFKFarmState(state: boolean)
+	afkFarmEnabled = state
+	if state then
+		ghostDepth = 8
+		if not isGhost then
+			enableGhost()
+		end
+		autoDodge = false
+		blockMeleeHits = true
+		if afkDisable3D then
+			pcall(function()
+				RunService:Set3dRenderingEnabled(false)
+			end)
+		end
+		if afkMode == "Zone Farm (Mobs + Ores)" then
+			ignoreBosses = afkIgnoreBosses
+			autoM1Enabled = true
+			autoSkillsEnabled = true
+			autoTPToEnemy = true
+			autoPickupAll = true
+			autoBankOres = true
+		else
+			autoRebirth = true
+			autoTPBestTrain = true
+			tpToBestTrainingStation()
+		end
+	else
+		autoM1Enabled = false
+		autoSkillsEnabled = false
+		autoTPToEnemy = false
+		autoPickupAll = false
+		autoBankOres = false
+		autoRebirth = false
+		autoTPBestTrain = false
+		blockMeleeHits = false
+		ignoreBosses = false
+		if isGhost then
+			disableGhost()
+		end
+		pcall(function()
+			RunService:Set3dRenderingEnabled(true)
+		end)
+	end
+end
+
+AFKSec:AddToggle({
+	Name = "AFK Farm Mode",
+	Description = "Подземный Ghost (8 стадов) + Godmode, приоритетный ТП к руде и полный автофарм",
+	Default = false,
+	Callback = function(state)
+		setAFKFarmState(state)
+	end,
+})
+
+AFKSec:AddDropdown({
+	Name = "AFK Mode",
+	Options = { "Zone Farm (Mobs + Ores)", "Training + Auto Rebirth" },
+	Default = "Zone Farm (Mobs + Ores)",
+	Callback = function(val)
+		afkMode = val
+		if afkFarmEnabled then
+			setAFKFarmState(true)
+		end
+	end,
+})
+
+AFKSec:AddDropdown({
+	Name = "AFK Target Zone",
+	Options = ZoneList,
+	Default = afkZoneName,
+	Callback = function(val)
+		afkZoneName = val
+	end,
+})
+
+AFKSec:AddToggle({
+	Name = "AFK Ignore Bosses",
+	Description = "Игнорировать боссов (бить только обычных мобов)",
+	Default = true,
+	Callback = function(state)
+		afkIgnoreBosses = state
+		if afkFarmEnabled and afkMode == "Zone Farm (Mobs + Ores)" then
+			ignoreBosses = state
+		end
+	end,
+})
+
+AFKSec:AddToggle({
+	Name = "AFK Disable 3D Render",
+	Default = false,
+	Callback = function(state)
+		afkDisable3D = state
+		if afkFarmEnabled then
+			pcall(function()
+				RunService:Set3dRenderingEnabled(not state)
+			end)
+		end
+	end,
+})
 
 local TrainSec = FarmLeft:CreateSection({ Name = "Training & Rebirth", Icon = "flame", Collapsible = true })
 
@@ -1929,14 +2072,6 @@ TraitSec:AddButton({
 	end,
 })
 
-local ZoneList: { string } = {}
-local ZoneByName: { [string]: string } = {}
-for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
-	table.insert(ZoneList, z.Name)
-	ZoneByName[z.Name] = z.Area
-end
-local selectedZoneName = ZoneList[1] or "Park Outskirts"
-
 local MoveSec = ExpRight:CreateSection({ Name = "Movement, Teleports & Ghost", Icon = "ghost", Collapsible = true })
 
 MoveSec:AddDropdown({
@@ -2078,7 +2213,7 @@ task.spawn(function()
 					end
 				end
 				if target and target.Position then
-					if autoTPToEnemy and not isBankingOrPickingUp and target.Distance and target.Distance > 22 then
+					if autoTPToEnemy and not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) and target.Distance and target.Distance > 22 then
 						if not (autoDodge and isPointUnsafe(flatVec(hrp.Position), dodgeMargin, hrp.Position.Y)) then
 							local dir = flatVec(hrp.Position - target.Position)
 							local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
@@ -2411,6 +2546,54 @@ table.insert(extraConnections, UserInputService.JumpRequest:Connect(function()
 		hum:ChangeState(Enum.HumanoidStateType.Jumping)
 	end
 end))
+
+table.insert(extraConnections, LocalPlayer.Idled:Connect(function()
+	if not running or not afkFarmEnabled then
+		return
+	end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.zero)
+	end)
+end))
+
+-- AFK Farm Supervisor Loop (Подземный Ghost 8 стадов + возврат в зону/тренажёрку после смерти или сдачи руды)
+task.spawn(function()
+	while running do
+		if afkFarmEnabled then
+			local hrp = getHRP()
+			if hrp then
+				ghostDepth = 8
+				if not isGhost then
+					enableGhost()
+				end
+				blockMeleeHits = true
+				autoDodge = false
+
+				if afkMode == "Zone Farm (Mobs + Ores)" then
+					ignoreBosses = afkIgnoreBosses
+					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
+						local areaKey = ZoneByName[afkZoneName]
+						local curZone = if ZoneLocator and ZoneLocator.Under then ZoneLocator.Under(hrp.Position) else nil
+						if areaKey and curZone ~= areaKey and TeleportConfig and TeleportConfig.Pad then
+							local pad = TeleportConfig.Pad(areaKey)
+							if pad then
+								local pPos = if pad:IsA("BasePart") then pad.Position else pad:GetPivot().Position
+								hrp.CFrame = CFrame.new(pPos.X, pPos.Y - ghostDepth, pPos.Z)
+								hrp.AssemblyLinearVelocity = Vector3.zero
+							end
+						end
+					end
+				elseif afkMode == "Training + Auto Rebirth" then
+					tpToBestTrainingStation()
+				end
+			end
+			task.wait(1.0)
+		else
+			task.wait(0.5)
+		end
+	end
+end)
 
 -- ===================================================================== --
 --                          PROFILE & SETTINGS                           --
