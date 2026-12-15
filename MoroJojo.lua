@@ -580,14 +580,32 @@ local function isOreAllowedToPickup(oreName: string): boolean
 	return false
 end
 
+local function getMaxCarryCapacity(): number
+	if OreDropConfig and type(OreDropConfig.CarryOf) == "function" and PlayerState and PlayerState.Data then
+		local ok, cap = pcall(OreDropConfig.CarryOf, PlayerState.Data)
+		if ok and type(cap) == "number" and cap > 0 then
+			return math.floor(cap)
+		end
+	end
+	return (CarryConfig and tonumber(CarryConfig.Capacity)) or 5
+end
+
 local function hasPendingTargetOres(): boolean
 	local lod = workspace:FindFirstChild("LocalOreDrops")
 	if not lod then
 		return false
 	end
+	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+	local maxCarry = getMaxCarryCapacity()
+	if carried >= maxCarry then
+		return false
+	end
 	for _, d in ipairs(lod:GetChildren()) do
 		if isOreAllowedToPickup(d.Name) then
-			return true
+			local pp = d:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if pp and pp.Enabled then
+				return true
+			end
 		end
 	end
 	return false
@@ -709,16 +727,6 @@ local function sellSelectedRarityOres(): boolean
 		end
 	end
 	return false
-end
-
-local function getMaxCarryCapacity(): number
-	if OreDropConfig and type(OreDropConfig.CarryOf) == "function" and PlayerState and PlayerState.Data then
-		local ok, cap = pcall(OreDropConfig.CarryOf, PlayerState.Data)
-		if ok and type(cap) == "number" and cap > 0 then
-			return math.floor(cap)
-		end
-	end
-	return (CarryConfig and tonumber(CarryConfig.Capacity)) or 5
 end
 
 local function bankCarriedOres(force: boolean?): boolean
@@ -2796,39 +2804,45 @@ end
 -- Fast Pickup & Chests Loop
 task.spawn(function()
 	while running do
-		if autoBankOres then
-			local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
-			local maxCarry = getMaxCarryCapacity()
-			if carried >= maxCarry then
-				bankCarriedOres(false)
+		local okLoop, errLoop = pcall(function()
+			if autoBankOres then
+				local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+				local maxCarry = getMaxCarryCapacity()
+				if carried >= maxCarry then
+					bankCarriedOres(false)
+				end
 			end
-		end
-		if autoPickupNearby then
-			pickupOres(true)
-		end
-		if autoPickupAll then
-			pickupOres(false)
-		end
-		if autoBankOres then
-			local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
-			local maxCarry = getMaxCarryCapacity()
-			if carried >= maxCarry then
-				bankCarriedOres(false)
+			if autoPickupNearby then
+				pickupOres(true)
 			end
-		end
-		if autoOpenBossChests and type(fireproximityprompt) == "function" then
-			local bc = workspace:FindFirstChild("BossChests")
-			if bc then
-				for _, chest in ipairs(bc:GetChildren()) do
-					local pp = chest:FindFirstChildWhichIsA("ProximityPrompt", true)
-					if pp and pp.Enabled then
-						pcall(fireproximityprompt, pp)
+			if autoPickupAll then
+				pickupOres(false)
+			end
+			if autoBankOres then
+				local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+				local maxCarry = getMaxCarryCapacity()
+				if carried >= maxCarry then
+					bankCarriedOres(false)
+				end
+			end
+			if autoOpenBossChests and type(fireproximityprompt) == "function" then
+				local bc = workspace:FindFirstChild("BossChests")
+				if bc then
+					for _, chest in ipairs(bc:GetChildren()) do
+						local pp = chest:FindFirstChildWhichIsA("ProximityPrompt", true)
+						if pp and pp.Enabled then
+							pcall(fireproximityprompt, pp)
+						end
 					end
 				end
 			end
-		end
-		if autoForgeSkip then
-			applyForgeSkip()
+			if autoForgeSkip then
+				applyForgeSkip()
+			end
+		end)
+		if not okLoop then
+			isBankingOrPickingUp = false
+			warn("[MoroElite] FastPickup loop error: " .. tostring(errLoop))
 		end
 		task.wait(0.35)
 	end
