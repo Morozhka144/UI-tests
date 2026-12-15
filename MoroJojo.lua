@@ -63,9 +63,11 @@ local Client = ReplicatedStorage:WaitForChild("Client")
 
 local PlayerState = require(Client.Core.PlayerState)
 local PredictedCast = require(Client.Core.PredictedCast)
+local origPredictedCastRun = PredictedCast and PredictedCast.Run
 local CharacterAnimations = require(Client.Core.CharacterAnimations)
 local origCharAnimPlay = CharacterAnimations and CharacterAnimations.Play
 local noSkillAnimsEnabled = false
+local lastAnimCastAt: { [string]: number } = {}
 local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
@@ -1061,17 +1063,46 @@ AttackSec:AddToggle({
 })
 
 AttackSec:AddToggle({
-	Name = "No Skill Animations",
-	Description = "Отключает анимацию персонажа при касте в Input и ручном режиме",
+	Name = "Anim Only On Real CD",
+	Description = "В Input/ручном режиме проигрывает анимацию и VFX скилла только раз в его реальный КД (напр. 20с)",
 	Default = false,
 	Callback = function(state)
 		noSkillAnimsEnabled = state
-		if CharacterAnimations and origCharAnimPlay then
-			CharacterAnimations.Play = if state
-				then function()
-					return nil
+		if state then
+			table.clear(lastAnimCastAt)
+			if PredictedCast and origPredictedCastRun then
+				PredictedCast.Run = function(ctx, ...)
+					local def = type(ctx) == "table" and ctx.Def or nil
+					local id = def and def.Id
+					local cd = def and tonumber(def.Cooldown) or 0
+					if type(id) == "string" and cd > 0.5 then
+						local now = os.clock()
+						if now - (lastAnimCastAt[id] or 0) < cd then
+							return nil
+						end
+						lastAnimCastAt[id] = now
+					end
+					return origPredictedCastRun(ctx, ...)
 				end
-				else origCharAnimPlay
+			end
+			if CharacterAnimations and origCharAnimPlay then
+				CharacterAnimations.Play = function(char, animName, ...)
+					local key = tostring(animName or "char")
+					local now = os.clock()
+					if now - (lastAnimCastAt[key] or 0) < 1.0 then
+						return nil
+					end
+					lastAnimCastAt[key] = now
+					return origCharAnimPlay(char, animName, ...)
+				end
+			end
+		else
+			if PredictedCast and origPredictedCastRun then
+				PredictedCast.Run = origPredictedCastRun
+			end
+			if CharacterAnimations and origCharAnimPlay then
+				CharacterAnimations.Play = origCharAnimPlay
+			end
 		end
 	end,
 })
@@ -2826,6 +2857,9 @@ Window:AddSettingsTab()
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
 	running = false
+	if PredictedCast and origPredictedCastRun then
+		PredictedCast.Run = origPredictedCastRun
+	end
 	if CharacterAnimations and origCharAnimPlay then
 		CharacterAnimations.Play = origCharAnimPlay
 	end
