@@ -72,6 +72,8 @@ local lastAnimCastAt: { [string]: number } = {}
 local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
+local CutsceneSkip = require(Client.UI.V2.CutsceneSkip)
+local origCutsceneSkipShow = CutsceneSkip and CutsceneSkip.Show
 local StandDecks = require(Shared.Combat.StandDecks)
 local CardStats = require(Shared.Rules.CardStats)
 local AbilityConfig = require(Shared.Config.AbilityConfig)
@@ -1562,10 +1564,21 @@ end
 
 ForgeSec:AddToggle({
 	Name = "Auto Skip Forge Cutscene",
-	Description = "Автоматически включает Skip в кузне и пропускает анимацию крафта",
+	Description = "Автоматически включает Skip в кузне и мгновенно скипает катсцены (CutsceneSkip.Show)",
 	Default = false,
 	Callback = function(state)
 		autoForgeSkip = state
+		if CutsceneSkip and origCutsceneSkipShow then
+			CutsceneSkip.Show = if state
+				then function(onSkip, ...)
+					if autoForgeSkip and running and type(onSkip) == "function" then
+						task.defer(onSkip)
+						return
+					end
+					return origCutsceneSkipShow(onSkip, ...)
+				end
+				else origCutsceneSkipShow
+		end
 		if state then
 			applyForgeSkip()
 		end
@@ -3296,6 +3309,9 @@ _G.__MoroJojoHubCleanup = function()
 	end
 	if CharacterAnimations and origCharAnimPlay then
 		CharacterAnimations.Play = origCharAnimPlay
+	end
+	if CutsceneSkip and origCutsceneSkipShow then
+		CutsceneSkip.Show = origCutsceneSkipShow
 	end
 	if noCooldownsEnabled then
 		pcall(function()
