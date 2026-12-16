@@ -208,6 +208,8 @@ local unlockPassesActive = false
 local customSpeedEnabled = false
 local customSpeedValue = 45
 local infiniteJumpEnabled = false
+local shiftSprintEnabled = true
+local sprintBaseSpeed: number? = nil
 local isGhost = false
 local ghostDepth = 8
 local ghostConn: RBXScriptConnection? = nil
@@ -2543,6 +2545,23 @@ MoveSec:AddToggle({
 })
 
 MoveSec:AddToggle({
+	Name = "Shift Sprint (x1.5)",
+	Description = "Увеличивает скорость бега в 1.5 раза при удержании Shift",
+	Default = true,
+	Callback = function(state)
+		shiftSprintEnabled = state
+		if not state and sprintBaseSpeed then
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum and not customSpeedEnabled then
+				hum.WalkSpeed = sprintBaseSpeed
+			end
+			sprintBaseSpeed = nil
+		end
+	end,
+})
+
+MoveSec:AddToggle({
 	Name = "Disable 3D Rendering (AFK)",
 	Description = "Отключает 3D-рендер для снижения нагрузки на телефон/ПК (интерфейс остаётся)",
 	Default = false,
@@ -3038,13 +3057,33 @@ end)
 
 -- Movement Connections
 table.insert(extraConnections, RunService.Heartbeat:Connect(function()
-	if not running or not customSpeedEnabled then
+	if not running then
 		return
 	end
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.WalkSpeed ~= customSpeedValue then
-		hum.WalkSpeed = customSpeedValue
+	if not hum then
+		sprintBaseSpeed = nil
+		return
+	end
+	local sprinting = shiftSprintEnabled and (UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift))
+	if customSpeedEnabled then
+		sprintBaseSpeed = nil
+		local target = if sprinting then (customSpeedValue * 1.5) else customSpeedValue
+		if hum.WalkSpeed ~= target then
+			hum.WalkSpeed = target
+		end
+	elseif sprinting then
+		if not sprintBaseSpeed then
+			sprintBaseSpeed = hum.WalkSpeed
+		end
+		local target = (sprintBaseSpeed :: number) * 1.5
+		if math.abs(hum.WalkSpeed - target) > 0.05 then
+			hum.WalkSpeed = target
+		end
+	elseif sprintBaseSpeed then
+		hum.WalkSpeed = sprintBaseSpeed
+		sprintBaseSpeed = nil
 	end
 end))
 
