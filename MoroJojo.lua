@@ -110,7 +110,7 @@ local attackTargets: { [string]: boolean } = {
 	["Bosses"] = true,
 }
 local attackSpeedLevel = 7
-local attackRange = 65
+local attackRange = 42
 local autoTPToEnemy = false
 local noCooldownsEnabled = false
 local hyperBurstEnabled = false
@@ -2712,66 +2712,74 @@ task.spawn(function()
 								end
 							end
 						end
-						if #hitList == 0 then
+						if #hitList == 0 and (target.Position - hrp.Position).Magnitude <= attackRange then
 							hitList[1] = target
 						end
 
-						local movesQueue: { string } = {}
-						local isBossTarget = target.Model and target.Model:GetAttribute("Boss") == true
-						local useSmartOptimal = smartBossAttack and (isBossTarget or not (autoM1Enabled or autoSkillsEnabled))
-						if useSmartOptimal then
-							local bestMove = getBestDpsMove(standId)
-							if bestMove then
-								table.insert(movesQueue, bestMove)
+						if #hitList > 0 then
+							local movesQueue: { string } = {}
+							local isBossTarget = target.Model and target.Model:GetAttribute("Boss") == true
+							local useSmartOptimal = smartBossAttack and (isBossTarget or not (autoM1Enabled or autoSkillsEnabled))
+							if useSmartOptimal then
+								local bestMove = getBestDpsMove(standId)
+								if bestMove then
+									table.insert(movesQueue, bestMove)
+								end
+							else
+								if autoSkillsEnabled and skillsMode == "Remote" then
+									for slot = 1, 3 do
+										if selectedSkillSlots[slot] then
+											local move = deck[slot]
+											if move and move.Id then
+												table.insert(movesQueue, move.Id)
+											end
+										end
+									end
+								end
+								if autoM1Enabled and deck.Primary then
+									table.insert(movesQueue, deck.Primary)
+								end
 							end
-						else
-							if autoSkillsEnabled and skillsMode == "Remote" then
-								for slot = 1, 3 do
-									if selectedSkillSlots[slot] then
-										local move = deck[slot]
-										if move and move.Id then
-											table.insert(movesQueue, move.Id)
+
+							if #movesQueue > 0 then
+								local abilitiesTbl = AbilityConfig and (AbilityConfig.Abilities or AbilityConfig)
+								for _, tEnemy in ipairs(hitList) do
+									if not running then
+										break
+									end
+									local tPos = tEnemy.Position
+									local tDist = (tPos - hrp.Position).Magnitude
+									for _, moveId in ipairs(movesQueue) do
+										if not running or not (autoM1Enabled or autoSkillsEnabled or smartBossAttack) then
+											break
+										end
+										local mCfg = abilitiesTbl and abilitiesTbl[moveId]
+										local mReach = if type(mCfg) == "table" and tonumber(mCfg.Range or mCfg.Reach) then math.min(attackRange, tonumber(mCfg.Range or mCfg.Reach) :: number) else attackRange
+										if tDist <= mReach then
+											local castLock, isPredict = getMoveMeta(moveId)
+											pcall(function()
+												useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
+											end)
+											if hyperBurstEnabled or useSmartOptimal then
+												task.wait(castLock + 0.02)
+											end
 										end
 									end
 								end
 							end
-							if autoM1Enabled and deck.Primary then
-								table.insert(movesQueue, deck.Primary)
-							end
-						end
 
-						if #movesQueue > 0 then
-							for _, tEnemy in ipairs(hitList) do
-								if not running then
-									break
-								end
-								local tPos = tEnemy.Position
-								for _, moveId in ipairs(movesQueue) do
-									if not running or not (autoM1Enabled or autoSkillsEnabled or smartBossAttack) then
-										break
-									end
-									local castLock, isPredict = getMoveMeta(moveId)
-									pcall(function()
-										useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
-									end)
-									if hyperBurstEnabled or useSmartOptimal then
-										task.wait(castLock + 0.02)
-									end
-								end
-							end
-						end
-
-						if autoSkillsEnabled and skillsMode ~= "Remote" and type(firesignal) == "function" then
-							local pg = LocalPlayer:FindFirstChild("PlayerGui")
-							local stud = pg and pg:FindFirstChild("StudUI")
-							local root = stud and stud:FindFirstChild("Root")
-							local abFrame = root and root:FindFirstChild("Abilities")
-							if abFrame then
-								for slot = 1, 3 do
-									if selectedSkillSlots[slot] then
-										local btn = abFrame:FindFirstChild("Ability" .. tostring(slot))
-										if btn and btn:IsA("GuiButton") and btn.Visible then
-											pcall(firesignal, btn.Activated)
+							if autoSkillsEnabled and skillsMode ~= "Remote" and type(firesignal) == "function" then
+								local pg = LocalPlayer:FindFirstChild("PlayerGui")
+								local stud = pg and pg:FindFirstChild("StudUI")
+								local root = stud and stud:FindFirstChild("Root")
+								local abFrame = root and root:FindFirstChild("Abilities")
+								if abFrame then
+									for slot = 1, 3 do
+										if selectedSkillSlots[slot] then
+											local btn = abFrame:FindFirstChild("Ability" .. tostring(slot))
+											if btn and btn:IsA("GuiButton") and btn.Visible then
+												pcall(firesignal, btn.Activated)
+											end
 										end
 									end
 								end
