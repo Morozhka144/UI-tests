@@ -748,18 +748,31 @@ local function bankCarriedOres(force: boolean?): boolean
 	end
 	isBankingOrPickingUp = true
 	local savedCF = hrp.CFrame
-	local deadline = os.clock() + 2.5
-	repeat
-		if not hrp.Parent then
-			break
+	local wasGhost = isGhost
+	pcall(function()
+		if not wasGhost then
+			enableGhost()
 		end
-		hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		task.wait(0.1)
-	until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
-	if hrp.Parent then
-		hrp.CFrame = savedCF
-		hrp.AssemblyLinearVelocity = Vector3.zero
+		local depth = if ghostDepth and ghostDepth > 0 then ghostDepth else 8
+		local deadline = os.clock() + 2.5
+		repeat
+			if not hrp.Parent then
+				break
+			end
+			hrp.CFrame = baseCF - Vector3.new(0, depth, 0)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			task.wait(0.1)
+		until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
+		if not wasGhost and isGhost then
+			disableGhost()
+		end
+		if hrp.Parent then
+			hrp.CFrame = savedCF
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+	end)
+	if not wasGhost and isGhost then
+		pcall(disableGhost)
 	end
 	isBankingOrPickingUp = false
 	return true
