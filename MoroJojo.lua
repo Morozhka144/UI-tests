@@ -1418,7 +1418,7 @@ TrainSec:AddToggle({
 
 TrainSec:AddToggle({
 	Name = "Auto Gear (Train / Forge)",
-	Description = "В тренажёрке: макс. уровень стенда + броня на Power; в кузне: макс. Luck чар + броня на Luck; при выходе возвращает прежние",
+	Description = "В тренажёрке: макс. Power чар + броня на Power; в кузне: макс. Luck чар + броня на Luck; при выходе возвращает прежние",
 	Default = false,
 	Callback = function(state)
 		autoBestGearEnabled = state
@@ -3130,56 +3130,35 @@ end)
 -- ===================================================================== --
 --                      AUTO BEST GEAR (TRAIN / FORGE)                   --
 -- ===================================================================== --
-local function getTraitLuckBonus(traitId: string?): number
+local function getTraitStatBonus(traitId: string?, effectKey: string, defaultBase: number): number
 	if type(traitId) ~= "string" or traitId == "" or not TraitConfig or type(TraitConfig.TRAITS) ~= "table" then
-		return 0
+		return defaultBase
 	end
 	for _, t in ipairs(TraitConfig.TRAITS) do
 		if t.id == traitId or t.Id == traitId or t.name == traitId or t.Name == traitId then
-			return tonumber(t.effects and t.effects.Luck) or 0
+			return tonumber(t.effects and t.effects[effectKey]) or defaultBase
 		end
 	end
-	return 0
+	return defaultBase
 end
 
-local function getBestLevelStand(): string?
-	local cards = PlayerState and PlayerState.Data and PlayerState.Data.Cards
-	if type(cards) ~= "table" then
-		return nil
-	end
-	local bestId: string? = nil
-	local bestLevel = -1
-	local bestPower = -1
-	for standId, entry in pairs(cards) do
-		if type(entry) == "table" and (entry.Count or 1) > 0 and StandDecks[standId] then
-			local lvl = tonumber(entry.Level) or 1
-			local pwr = if CardStats and CardStats.Power then (tonumber(CardStats.Power(standId, lvl, cards)) or 0) else 0
-			if lvl > bestLevel or (lvl == bestLevel and pwr > bestPower) then
-				bestLevel = lvl
-				bestPower = pwr
-				bestId = standId
-			end
-		end
-	end
-	return bestId
-end
-
-local function getBestLuckTraitStand(): string?
+local function getBestTraitStand(effectKey: string): string?
 	local data = PlayerState and PlayerState.Data
 	local cards = data and data.Cards
 	local byStand = data and data.Trait and data.Trait.ByStand
 	if type(cards) ~= "table" or type(byStand) ~= "table" then
 		return nil
 	end
+	local defaultBase = if effectKey == "Power" then 1 else 0
 	local bestId: string? = nil
-	local bestLuck = 0
+	local bestVal = defaultBase
 	local bestLevel = -1
 	for standId, entry in pairs(cards) do
 		if type(entry) == "table" and (entry.Count or 1) > 0 and StandDecks[standId] then
-			local luck = getTraitLuckBonus(byStand[standId])
+			local val = getTraitStatBonus(byStand[standId], effectKey, defaultBase)
 			local lvl = tonumber(entry.Level) or 1
-			if luck > bestLuck or (luck > 0 and luck == bestLuck and lvl > bestLevel) then
-				bestLuck = luck
+			if val > bestVal or (val > defaultBase and val == bestVal and lvl > bestLevel) then
+				bestVal = val
 				bestLevel = lvl
 				bestId = standId
 			end
@@ -3307,11 +3286,11 @@ task.spawn(function()
 
 					if targetZone == "Training" then
 						activeGearZone = "Training"
-						equipStandById(getBestLevelStand())
+						equipStandById(getBestTraitStand("Power"))
 						wearArmorMap(getBestArmorForStat("Power"))
 					elseif targetZone == "Forge" then
 						activeGearZone = "Forge"
-						equipStandById(getBestLuckTraitStand())
+						equipStandById(getBestTraitStand("Luck"))
 						wearArmorMap(getBestArmorForStat("Luck"))
 					else
 						restorePreviousGear()
