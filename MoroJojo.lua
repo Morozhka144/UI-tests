@@ -2000,24 +2000,6 @@ if #EggList == 0 then
 end
 selectedEggName = EggList[1]
 
-local function getEggHatchPos(eggCfg: any): Vector3?
-	if not eggCfg then
-		return nil
-	end
-	local pwLocal = workspace:FindFirstChild("PetWorldLocal")
-	local pw = workspace:FindFirstChild("PetWorld")
-	local stand = (pwLocal and pwLocal:FindFirstChild("EggStand_" .. tostring(eggCfg.id)))
-		or (pw and pw:FindFirstChild("EggArea_" .. tostring(eggCfg.id)))
-	if stand then
-		local petEgg = stand:FindFirstChild("PetEgg_" .. tostring(eggCfg.id)) or stand
-		local pos = if petEgg:IsA("BasePart") then petEgg.Position elseif petEgg:IsA("Model") then petEgg:GetPivot().Position else nil
-		if pos and pos.Y > -20 then
-			return pos
-		end
-	end
-	return if typeof(eggCfg.anchor) == "Vector3" then eggCfg.anchor else nil
-end
-
 local function hatchEggOnce(): (boolean, any)
 	local petsRemote = Remotes:FindFirstChild("Pets")
 	local eggCfg = EggByName[selectedEggName]
@@ -2030,7 +2012,18 @@ local function hatchEggOnce(): (boolean, any)
 	end)
 	if ok and type(res) == "table" and res.Ok == false and type(res.Reason) == "string" then
 		local rLow = res.Reason:lower()
-		local hatchPos = getEggHatchPos(eggCfg)
+		local hatchPos: Vector3? = if typeof(eggCfg.anchor) == "Vector3" then eggCfg.anchor else nil
+		local pwLocal = workspace:FindFirstChild("PetWorldLocal")
+		local pw = workspace:FindFirstChild("PetWorld")
+		local stand = (pwLocal and pwLocal:FindFirstChild("EggStand_" .. tostring(eggCfg.id)))
+			or (pw and pw:FindFirstChild("EggArea_" .. tostring(eggCfg.id)))
+		if stand then
+			local petEgg = stand:FindFirstChild("PetEgg_" .. tostring(eggCfg.id)) or stand
+			local pos = if petEgg:IsA("BasePart") then petEgg.Position elseif petEgg:IsA("Model") then petEgg:GetPivot().Position else nil
+			if pos and pos.Y > -20 then
+				hatchPos = pos
+			end
+		end
 		if (rLow:find("walk") or rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and hatchPos then
 			local hrp = getHRP()
 			if hrp then
