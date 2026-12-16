@@ -184,6 +184,7 @@ local afkMode = "Zone Farm (Mobs + Ores)"
 local afkZoneName = "Park Outskirts"
 local afkIgnoreBosses = true
 local afkDisable3D = false
+local antiIdleBypass = true
 
 local ZoneList: { string } = {}
 local ZoneByName: { [string]: string } = {}
@@ -1378,6 +1379,15 @@ AFKSec:AddToggle({
 		pcall(function()
 			RunService:Set3dRenderingEnabled(not state)
 		end)
+	end,
+})
+
+AFKSec:AddToggle({
+	Name = "Anti-Idle Rejoin Bypass",
+	Description = "Блокирует 900с авто-реконнект на спавн без имитации клавиш (ПК + телефон)",
+	Default = true,
+	Callback = function(state)
+		antiIdleBypass = state
 	end,
 })
 end
@@ -2796,17 +2806,23 @@ table.insert(extraConnections, RunService.Heartbeat:Connect(function()
 	end
 end))
 
--- Anti-EnemyClaim + Anti-EnemyHurtMe hook (Full Godmode + Anti-Stun)
+-- Anti-EnemyClaim + Anti-EnemyHurtMe + Anti-IdleRejoin hook
 if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 	pcall(function()
 		local enemyClaim = Remotes:FindFirstChild("EnemyClaim")
 		local enemyHurtMe = Remotes:FindFirstChild("EnemyHurtMe")
+		local requestIdleRejoin = Remotes:FindFirstChild("RequestIdleRejoin")
 		local oldNamecall: any = nil
 		oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-			if running and blockMeleeHits and not checkcaller() then
+			if running and not checkcaller() then
 				local method = getnamecallmethod()
-				if method == "FireServer" and (self == enemyClaim or self == enemyHurtMe) then
-					return nil
+				if method == "FireServer" then
+					if blockMeleeHits and (self == enemyClaim or self == enemyHurtMe) then
+						return nil
+					end
+					if (antiIdleBypass or afkFarmEnabled) and requestIdleRejoin and self == requestIdleRejoin then
+						return nil
+					end
 				end
 			end
 			return oldNamecall(self, ...)
@@ -3044,7 +3060,7 @@ table.insert(extraConnections, UserInputService.JumpRequest:Connect(function()
 end))
 
 table.insert(extraConnections, LocalPlayer.Idled:Connect(function()
-	if not running or not afkFarmEnabled then
+	if not running or (not afkFarmEnabled and not antiIdleBypass) then
 		return
 	end
 	pcall(function()
@@ -3052,6 +3068,58 @@ table.insert(extraConnections, LocalPlayer.Idled:Connect(function()
 		VirtualUser:ClickButton2(Vector2.zero)
 	end)
 end))
+
+-- Тихий сброс 900с AntiIdleRejoinController без реального ввода клавиатуры/тача (ПК + телефон)
+task.spawn(function()
+	local fakeInput = {
+		UserInputType = Enum.UserInputType.Touch,
+		UserInputState = Enum.UserInputState.End,
+		KeyCode = Enum.KeyCode.Unknown,
+		Delta = Vector3.zero,
+		Position = Vector3.zero,
+	}
+	while running do
+		if antiIdleBypass or afkFarmEnabled then
+			pcall(function()
+				local pg = LocalPlayer:FindFirstChild("PlayerGui")
+				local loader = pg and pg:FindFirstChild("AntiIdleRejoinLoader")
+				if loader then
+					loader:Destroy()
+				end
+				if type(getconnections) == "function" then
+					for _, conn in ipairs(getconnections(LocalPlayer.Idled)) do
+						local fn = conn.Function
+						if type(fn) == "function" then
+							local src = if debug and debug.info then tostring(debug.info(fn, "s")) else ""
+							if src:find("AntiIdleRejoinController") then
+								pcall(function()
+									conn:Disable()
+								end)
+							end
+						end
+					end
+					for _, sig in ipairs({ UserInputService.InputBegan, UserInputService.InputEnded }) do
+						for _, conn in ipairs(getconnections(sig)) do
+							local fn = conn.Function
+							if type(fn) == "function" then
+								local src = if debug and debug.info then tostring(debug.info(fn, "s")) else ""
+								if src:find("AntiIdleRejoinController") then
+									pcall(fn, fakeInput)
+								end
+							end
+						end
+					end
+				end
+				local rem = tonumber(LocalPlayer:GetAttribute("AntiIdleSecondsRemaining"))
+				if rem and rem < 850 then
+					LocalPlayer:SetAttribute("AntiIdleLastActivityAt", os.time())
+					LocalPlayer:SetAttribute("AntiIdleSecondsRemaining", 900)
+				end
+			end)
+		end
+		task.wait(10)
+	end
+end)
 
 local function resolveAfkAreaKey(): string?
 	local offsetFromEnd: number? = nil
