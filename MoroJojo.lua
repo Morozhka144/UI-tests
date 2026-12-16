@@ -2000,6 +2000,24 @@ if #EggList == 0 then
 end
 selectedEggName = EggList[1]
 
+local function getEggHatchPos(eggCfg: any): Vector3?
+	if not eggCfg then
+		return nil
+	end
+	local pwLocal = workspace:FindFirstChild("PetWorldLocal")
+	local pw = workspace:FindFirstChild("PetWorld")
+	local stand = (pwLocal and pwLocal:FindFirstChild("EggStand_" .. tostring(eggCfg.id)))
+		or (pw and pw:FindFirstChild("EggArea_" .. tostring(eggCfg.id)))
+	if stand then
+		local petEgg = stand:FindFirstChild("PetEgg_" .. tostring(eggCfg.id)) or stand
+		local pos = if petEgg:IsA("BasePart") then petEgg.Position elseif petEgg:IsA("Model") then petEgg:GetPivot().Position else nil
+		if pos and pos.Y > -20 then
+			return pos
+		end
+	end
+	return if typeof(eggCfg.anchor) == "Vector3" then eggCfg.anchor else nil
+end
+
 local function hatchEggOnce(): (boolean, any)
 	local petsRemote = Remotes:FindFirstChild("Pets")
 	local eggCfg = EggByName[selectedEggName]
@@ -2012,12 +2030,13 @@ local function hatchEggOnce(): (boolean, any)
 	end)
 	if ok and type(res) == "table" and res.Ok == false and type(res.Reason) == "string" then
 		local rLow = res.Reason:lower()
-		if (rLow:find("walk") or rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and typeof(eggCfg.anchor) == "Vector3" then
+		local hatchPos = getEggHatchPos(eggCfg)
+		if (rLow:find("walk") or rLow:find("far") or rLow:find("close") or rLow:find("range") or rLow:find("near")) and hatchPos then
 			local hrp = getHRP()
 			if hrp then
 				isBankingOrPickingUp = true
 				local savedCF = hrp.CFrame
-				hrp.CFrame = CFrame.new(eggCfg.anchor + Vector3.new(0, 3, 0))
+				hrp.CFrame = CFrame.new(hatchPos + Vector3.new(4, 3, 0))
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				task.wait(0.15)
 				ok, res = pcall(function()
