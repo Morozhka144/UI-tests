@@ -756,13 +756,22 @@ local function bankCarriedOres(force: boolean?): boolean
 		if not wasGhost then
 			enableGhost()
 		end
-		local depth = if ghostDepth and ghostDepth > 0 then ghostDepth else 8
-		local deadline = os.clock() + 2.5
+		local depth = math.clamp(if ghostDepth and ghostDepth > 0 then ghostDepth else 6, 4, 6)
+		local startT = os.clock()
+		local undergroundEnd = startT + 2.2
+		local deadline = startT + 3.6
 		repeat
 			if not hrp.Parent then
 				break
 			end
-			hrp.CFrame = baseCF - Vector3.new(0, depth, 0)
+			if os.clock() < undergroundEnd then
+				hrp.CFrame = baseCF - Vector3.new(0, depth, 0)
+			else
+				if isGhost and not wasGhost then
+					disableGhost()
+				end
+				hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
+			end
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			task.wait(0.1)
 		until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
