@@ -2931,38 +2931,47 @@ task.spawn(function()
 				for _, drop in ipairs(lod:GetChildren()) do
 					local shouldHide = hideFilter and (not isOreAllowedToPickup(drop.Name))
 					local wasHidden = drop:GetAttribute("MoroHidden") == true
-					if shouldHide ~= wasHidden then
-						drop:SetAttribute("MoroHidden", shouldHide)
-						local function togglePartVis(p: BasePart)
-							if shouldHide then
-								if p:GetAttribute("MoroOrigTrans") == nil then
-									p:SetAttribute("MoroOrigTrans", p.Transparency)
+					if shouldHide then
+						if not wasHidden then
+							drop:SetAttribute("MoroHidden", true)
+						end
+						if drop:IsA("BasePart") and drop.Transparency ~= 1 then
+							if drop:GetAttribute("MoroOrigTrans") == nil then
+								drop:SetAttribute("MoroOrigTrans", drop.Transparency)
+							end
+							drop.Transparency = 1
+						end
+						for _, obj in ipairs(drop:GetDescendants()) do
+							if obj:IsA("BasePart") and obj.Transparency ~= 1 then
+								if obj:GetAttribute("MoroOrigTrans") == nil then
+									obj:SetAttribute("MoroOrigTrans", obj.Transparency)
 								end
-								p.Transparency = 1
-							else
-								local orig = p:GetAttribute("MoroOrigTrans")
-								if type(orig) == "number" then
-									p.Transparency = orig
+								obj.Transparency = 1
+							elseif (obj:IsA("BillboardGui") or obj:IsA("ParticleEmitter") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Highlight") or obj:IsA("ProximityPrompt")) and obj.Enabled then
+								if obj:GetAttribute("MoroOrigEn") == nil then
+									obj:SetAttribute("MoroOrigEn", true)
 								end
+								obj.Enabled = false
 							end
 						end
+					elseif wasHidden then
+						drop:SetAttribute("MoroHidden", false)
 						if drop:IsA("BasePart") then
-							togglePartVis(drop)
+							local orig = drop:GetAttribute("MoroOrigTrans")
+							if type(orig) == "number" then
+								drop.Transparency = orig
+							end
 						end
 						for _, obj in ipairs(drop:GetDescendants()) do
 							if obj:IsA("BasePart") then
-								togglePartVis(obj)
+								local orig = obj:GetAttribute("MoroOrigTrans")
+								if type(orig) == "number" then
+									obj.Transparency = orig
+								end
 							elseif obj:IsA("BillboardGui") or obj:IsA("ParticleEmitter") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Highlight") or obj:IsA("ProximityPrompt") then
-								if shouldHide then
-									if obj:GetAttribute("MoroOrigEn") == nil then
-										obj:SetAttribute("MoroOrigEn", obj.Enabled)
-									end
-									obj.Enabled = false
-								else
-									local orig = obj:GetAttribute("MoroOrigEn")
-									if type(orig) == "boolean" then
-										obj.Enabled = orig
-									end
+								local orig = obj:GetAttribute("MoroOrigEn")
+								if type(orig) == "boolean" then
+									obj.Enabled = orig
 								end
 							end
 						end
