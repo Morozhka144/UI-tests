@@ -732,64 +732,6 @@ local function sellSelectedRarityOres(): boolean
 	return false
 end
 
-local function bankCarriedOres(force: boolean?): boolean
-	local hrp = getHRP()
-	if not hrp then
-		return false
-	end
-	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
-	if not force and carried <= 0 then
-		return false
-	end
-	local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
-	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
-	if typeof(baseCF) ~= "CFrame" then
-		baseCF = LocalPlayer:GetAttribute("BaseSpawn")
-	end
-	if typeof(baseCF) ~= "CFrame" then
-		baseCF = CFrame.new(0, 5, 0)
-	end
-	isBankingOrPickingUp = true
-	local savedCF = hrp.CFrame
-	local wasGhost = isGhost
-	pcall(function()
-		if not wasGhost then
-			enableGhost()
-		end
-		local depth = math.clamp(if ghostDepth and ghostDepth > 0 then ghostDepth else 6, 4, 6)
-		local startT = os.clock()
-		local undergroundEnd = startT + 2.2
-		local deadline = startT + 3.6
-		repeat
-			if not hrp.Parent then
-				break
-			end
-			if os.clock() < undergroundEnd then
-				hrp.CFrame = baseCF - Vector3.new(0, depth, 0)
-			else
-				if isGhost and not wasGhost then
-					disableGhost()
-				end
-				hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
-			end
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			task.wait(0.1)
-		until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
-		if not wasGhost and isGhost then
-			disableGhost()
-		end
-		if hrp.Parent then
-			hrp.CFrame = savedCF
-			hrp.AssemblyLinearVelocity = Vector3.zero
-		end
-	end)
-	if not wasGhost and isGhost then
-		pcall(disableGhost)
-	end
-	isBankingOrPickingUp = false
-	return true
-end
-
 local function craftArrowOnce(): (boolean, any)
 	local forgeRemote = Remotes:FindFirstChild("Forge")
 	local data = PlayerState and PlayerState.Data
@@ -984,6 +926,67 @@ local function enableGhost()
 			end
 		end
 	end)
+end
+
+local function bankCarriedOres(force: boolean?): boolean
+	local hrp = getHRP()
+	if not hrp then
+		return false
+	end
+	local carried = tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0
+	if not force and carried <= 0 then
+		return false
+	end
+	local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
+	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+	if typeof(baseCF) ~= "CFrame" then
+		baseCF = LocalPlayer:GetAttribute("BaseSpawn")
+	end
+	if typeof(baseCF) ~= "CFrame" then
+		baseCF = CFrame.new(0, 5, 0)
+	end
+	isBankingOrPickingUp = true
+	local savedCF = hrp.CFrame
+	local wasGhost = isGhost
+	local okBank, errBank = pcall(function()
+		if not wasGhost then
+			enableGhost()
+		end
+		local depth = math.clamp(if ghostDepth and ghostDepth > 0 then ghostDepth else 6, 4, 6)
+		local startT = os.clock()
+		local undergroundEnd = startT + 2.2
+		local deadline = startT + 3.6
+		repeat
+			if not hrp.Parent then
+				break
+			end
+			if os.clock() < undergroundEnd then
+				hrp.CFrame = baseCF - Vector3.new(0, depth, 0)
+			else
+				if isGhost and not wasGhost then
+					disableGhost()
+				end
+				hrp.CFrame = baseCF + Vector3.new(0, 2, 0)
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			task.wait(0.1)
+		until (tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0) == 0 or os.clock() >= deadline
+		if not wasGhost and isGhost then
+			disableGhost()
+		end
+		if hrp.Parent then
+			hrp.CFrame = savedCF
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+	end)
+	if not okBank then
+		warn("[MoroElite] bankCarriedOres error: " .. tostring(errBank))
+	end
+	if not wasGhost and isGhost then
+		pcall(disableGhost)
+	end
+	isBankingOrPickingUp = false
+	return true
 end
 
 -- ===================================================================== --
