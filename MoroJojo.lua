@@ -1483,6 +1483,15 @@ OresSec:AddMultiDropdown({
 	end,
 })
 
+OresSec:AddToggle({
+	Name = "Hide Non-Target Ores",
+	Description = "Скрывает модели, подсветку и надписи руд, которые не подходят под Pickup Rarity Whitelist",
+	Default = false,
+	Callback = function(state)
+		LocalPlayer:SetAttribute("MoroHideNonTargetOres", state)
+	end,
+})
+
 OresSec:AddButton({
 	Name = "TP & Collect Needed Ores Now",
 	Callback = function()
@@ -2915,6 +2924,50 @@ task.spawn(function()
 			end
 			if autoForgeSkip then
 				applyForgeSkip()
+			end
+			local lod = workspace:FindFirstChild("LocalOreDrops")
+			if lod then
+				local hideFilter = (LocalPlayer:GetAttribute("MoroHideNonTargetOres") == true) and (next(selectedPickupRarities) ~= nil)
+				for _, drop in ipairs(lod:GetChildren()) do
+					local shouldHide = hideFilter and (not isOreAllowedToPickup(drop.Name))
+					local wasHidden = drop:GetAttribute("MoroHidden") == true
+					if shouldHide ~= wasHidden then
+						drop:SetAttribute("MoroHidden", shouldHide)
+						local function togglePartVis(p: BasePart)
+							if shouldHide then
+								if p:GetAttribute("MoroOrigTrans") == nil then
+									p:SetAttribute("MoroOrigTrans", p.Transparency)
+								end
+								p.Transparency = 1
+							else
+								local orig = p:GetAttribute("MoroOrigTrans")
+								if type(orig) == "number" then
+									p.Transparency = orig
+								end
+							end
+						end
+						if drop:IsA("BasePart") then
+							togglePartVis(drop)
+						end
+						for _, obj in ipairs(drop:GetDescendants()) do
+							if obj:IsA("BasePart") then
+								togglePartVis(obj)
+							elseif obj:IsA("BillboardGui") or obj:IsA("ParticleEmitter") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("Highlight") or obj:IsA("ProximityPrompt") then
+								if shouldHide then
+									if obj:GetAttribute("MoroOrigEn") == nil then
+										obj:SetAttribute("MoroOrigEn", obj.Enabled)
+									end
+									obj.Enabled = false
+								else
+									local orig = obj:GetAttribute("MoroOrigEn")
+									if type(orig) == "boolean" then
+										obj.Enabled = orig
+									end
+								end
+							end
+						end
+					end
+				end
 			end
 		end)
 		if not okLoop then
