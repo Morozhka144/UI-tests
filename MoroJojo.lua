@@ -3468,6 +3468,12 @@ task.spawn(function()
 											local step = if ttk <= 0.5 then 3 else 1
 											climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + step)
 											climbState.curTarget = nil
+										elseif nowT >= climbState.bossBlockedUntil and climbState.nextAreaAfterMax and nowT >= climbState.nextAdvanceAt then
+											-- На максимальной открытой зоне, босса нет: пробуем зайти в следующую (вдруг ворота уже открылись)
+											climbState.probeArea = climbState.nextAreaAfterMax
+											climbState.probeUntil = nowT + 2.5
+											climbState.nextAdvanceAt = nowT + 15.0
+											climbState.curTarget = nil
 										else
 											climbState.curTarget = nil
 										end
