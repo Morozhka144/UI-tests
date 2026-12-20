@@ -44,6 +44,10 @@ if not Library then
 	return
 end
 
+if type(_G.__MoroJojoHubCleanup) == "function" then
+	pcall(_G.__MoroJojoHubCleanup)
+end
+
 if _G.__MoroJojoHubCleanup then
 	pcall(_G.__MoroJojoHubCleanup)
 end
@@ -2586,6 +2590,9 @@ local function applyLowDetails(enabled: boolean)
 			end
 		end
 	end)
+	pcall(function()
+		settings().Rendering.QualityLevel = if enabled then Enum.QualityLevel.Level01 else Enum.QualityLevel.Automatic
+	end)
 	local telegraphs = workspace:FindFirstChild("_EnemyTelegraphs")
 	local oreDrops = workspace:FindFirstChild("LocalOreDrops")
 	local function processObj(obj: Instance, hide: boolean)
@@ -2604,26 +2611,19 @@ local function applyLowDetails(enabled: boolean)
 					obj.Enabled = orig
 				end
 			end
-		elseif obj:IsA("BasePart") then
-			if hide and obj.CastShadow then
-				obj:SetAttribute("MoroOrigShadow", true)
-				obj.CastShadow = false
-			elseif not hide and obj:GetAttribute("MoroOrigShadow") == true then
-				obj.CastShadow = true
+		end
+	end
+	for _, folderName in ipairs({ "VFX", "Debris", "Effects", "MapDebris", "Visuals" }) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			for _, obj in ipairs(folder:GetDescendants()) do
+				processObj(obj, enabled)
 			end
 		end
 	end
-	task.spawn(function()
-		for i, obj in ipairs(workspace:GetDescendants()) do
-			processObj(obj, enabled)
-			if i % 800 == 0 then
-				task.wait()
-			end
-		end
-	end)
 	if enabled then
 		lowDetailsConn = workspace.DescendantAdded:Connect(function(obj)
-			if running then
+			if running and (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Sparkles") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")) then
 				processObj(obj, true)
 			end
 		end)
@@ -3432,8 +3432,8 @@ task.spawn(function()
 									if climbState.targetIsBoss then
 										local startHp = if climbState.targetStartHp > 0 then climbState.targetStartHp else prevHum.MaxHealth
 										local lostRatio = (startHp - prevHum.Health) / startHp
-										if elapsed >= 6.0 and lostRatio < 0.30 then
-											-- Босс потерял <30% за 6с: бросаем на 60с и фармим мобов тут
+										if (elapsed >= 6.0 and lostRatio < 0.30) or (elapsed >= 12.0 and prevHum.Health > prevHum.MaxHealth * 0.25) then
+											-- Босс потерял <30% за 6с или всё ещё >25% после 12с: бросаем на 60с и фармим мобов тут
 											climbState.bossBlockedUntil = nowT + 60.0
 											climbState.curTarget = nil
 											climbState.targetIsBoss = false
@@ -3737,6 +3737,15 @@ _G.__MoroJojoHubCleanup = function()
 	end)
 	if isGhost then
 		disableGhost()
+	end
+	if lowDetailsConn then
+		lowDetailsConn:Disconnect()
+		lowDetailsConn = nil
+	end
+	if Window and Window.Gui then
+		pcall(function()
+			Window.Gui:Destroy()
+		end)
 	end
 	if telegraphConn then
 		telegraphConn:Disconnect()
