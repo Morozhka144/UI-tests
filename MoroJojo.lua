@@ -195,6 +195,9 @@ local climbState = {
 	targetIsBoss = false,
 	bossBlockedUntil = 0,
 	nextAdvanceAt = 0,
+	nextAreaAfterMax = nil :: string?,
+	probeArea = nil :: string?,
+	probeUntil = 0,
 }
 
 local ZoneList: { string } = {}
@@ -3286,6 +3289,7 @@ local function resolveAfkAreaKey(): string?
 	local gates = data and data.Gates
 	local unlocked: { string } = {}
 	local worldStartIdx: { [number]: number } = {}
+	local firstLockedAfter: string? = nil
 	for w = 1, 10 do
 		local tbl = TeleportConfig and TeleportConfig["WORLD" .. tostring(w)]
 		if type(tbl) == "table" and #tbl > 0 then
@@ -3311,6 +3315,8 @@ local function resolveAfkAreaKey(): string?
 						if not worldStartIdx[w] then
 							worldStartIdx[w] = #unlocked
 						end
+					elseif not firstLockedAfter then
+						firstLockedAfter = z.Area
 					end
 				end
 			end
@@ -3321,6 +3327,20 @@ local function resolveAfkAreaKey(): string?
 	end
 	if modeKey == "climb" then
 		climbState.totalUnlocked = #unlocked
+		climbState.nextAreaAfterMax = firstLockedAfter
+		if climbState.probeArea then
+			local foundProbe = table.find(unlocked, climbState.probeArea)
+			if foundProbe then
+				climbState.idx = foundProbe
+				climbState.probeArea = nil
+				climbState.probeUntil = 0
+			elseif os.clock() < climbState.probeUntil then
+				return climbState.probeArea
+			else
+				climbState.probeArea = nil
+				climbState.probeUntil = 0
+			end
+		end
 		if climbState.idx <= 0 then
 			local hrp = getHRP()
 			local startIdx: number? = nil
@@ -3404,9 +3424,14 @@ task.spawn(function()
 								if prevDead then
 									local ttk = nowT - climbState.targetStartT
 									if climbState.targetIsBoss then
-										-- Босс побеждён: сразу идём на следующую открытую зону
-										if ttk <= 12.0 and climbState.idx < climbState.totalUnlocked then
-											climbState.idx += 1
+										-- Босс побеждён: сразу идём на следующую открытую зону (или пробуем войти в следующую закрытую)
+										if ttk <= 12.0 then
+											if climbState.idx < climbState.totalUnlocked then
+												climbState.idx += 1
+											elseif climbState.nextAreaAfterMax then
+												climbState.probeArea = climbState.nextAreaAfterMax
+												climbState.probeUntil = nowT + 2.5
+											end
 										end
 										climbState.curTarget = nil
 										climbState.targetIsBoss = false
@@ -3494,7 +3519,8 @@ task.spawn(function()
 								end
 							end
 							if pPos then
-								hrp.CFrame = CFrame.new(pPos.X, pPos.Y - ghostDepth, pPos.Z)
+								local yOff = if climbState.probeArea == areaKey then 2 else -ghostDepth
+								hrp.CFrame = CFrame.new(pPos.X, pPos.Y + yOff, pPos.Z)
 								hrp.AssemblyLinearVelocity = Vector3.zero
 							end
 						end
