@@ -1226,6 +1226,7 @@ local function setAFKFarmState(state: boolean)
 				autoTPBestTrain = autoTPBestTrain,
 				blockMeleeHits = blockMeleeHits,
 				ignoreBosses = ignoreBosses,
+				autoDodge = autoDodge,
 				isGhost = isGhost,
 			}
 		end
@@ -1233,7 +1234,7 @@ local function setAFKFarmState(state: boolean)
 		if not isGhost then
 			enableGhost()
 		end
-		autoDodge = false
+		autoDodge = (afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth")
 		blockMeleeHits = true
 		if afkDisable3D then
 			setBlackScreen(true)
@@ -1270,6 +1271,7 @@ local function setAFKFarmState(state: boolean)
 			autoTPBestTrain = prev.autoTPBestTrain
 			blockMeleeHits = prev.blockMeleeHits
 			ignoreBosses = prev.ignoreBosses
+			autoDodge = prev.autoDodge
 			if isGhost and not prev.isGhost then
 				disableGhost()
 			end
@@ -1281,6 +1283,7 @@ local function setAFKFarmState(state: boolean)
 			autoTPBestTrain = false
 			blockMeleeHits = false
 			ignoreBosses = false
+			autoDodge = false
 			if isGhost then
 				disableGhost()
 			end
@@ -3312,7 +3315,7 @@ task.spawn(function()
 					enableGhost()
 				end
 				blockMeleeHits = true
-				autoDodge = false
+				autoDodge = (afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth")
 
 				if afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth" then
 					ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
