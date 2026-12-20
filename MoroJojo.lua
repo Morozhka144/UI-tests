@@ -1832,7 +1832,7 @@ local function forgeArmorOnce(slotOverride: string?): (boolean, any)
 			break
 		end
 		local ok, res = pcall(function()
-			return forgeArmorRemote:InvokeServer(slot, sel)
+			return forgeArmorRemote:InvokeServer(sel, slot, autoForgeSkip)
 		end)
 		lastOk, lastRes = ok, res
 		task.wait(0.45)
