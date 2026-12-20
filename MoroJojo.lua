@@ -918,6 +918,7 @@ local function enableGhost()
 	hrp.CFrame = hrp.CFrame - Vector3.new(0, ghostDepth, 0)
 	hrp.AssemblyLinearVelocity = Vector3.zero
 
+	local lastColCheck = 0
 	ghostConn = RunService.Heartbeat:Connect(function()
 		if not running or not isGhost then
 			return
@@ -927,9 +928,13 @@ local function enableGhost()
 		if not root then
 			return
 		end
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") and part.CanCollide then
-				part.CanCollide = false
+		local now = os.clock()
+		if now - lastColCheck >= 0.45 then
+			lastColCheck = now
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") and part.CanCollide then
+					part.CanCollide = false
+				end
 			end
 		end
 		if ghostPlatform then
@@ -2749,12 +2754,10 @@ task.spawn(function()
 						local hitList = {}
 						if multiTargetAttack then
 							for _, e in ipairs(enemies) do
-								if e and e.Position and (not autoTPToEnemy or type(myZone) ~= "string" or getZoneUnder(e.Position) == myZone) then
-									if (e.Position - hrp.Position).Magnitude <= attackRange then
-										table.insert(hitList, e)
-										if #hitList >= 5 then
-											break
-										end
+								if e and e.Position and (e.Position - hrp.Position).Magnitude <= attackRange and (not autoTPToEnemy or type(myZone) ~= "string" or getZoneUnder(e.Position) == myZone) then
+									table.insert(hitList, e)
+									if #hitList >= 5 then
+										break
 									end
 								end
 							end
@@ -2845,10 +2848,17 @@ task.spawn(function()
 end)
 
 -- Instant Auto Dodge & Melee Keep-Away (Heartbeat)
+do
+local lastDodgeTick = 0
 table.insert(extraConnections, RunService.Heartbeat:Connect(function()
 	if not running or isBankingOrPickingUp or (not autoDodge and not autoDodgeMelee) then
 		return
 	end
+	local now = os.clock()
+	if now - lastDodgeTick < 0.04 then
+		return
+	end
+	lastDodgeTick = now
 	local hrp = getHRP()
 	if not hrp then
 		return
@@ -2889,6 +2899,7 @@ table.insert(extraConnections, RunService.Heartbeat:Connect(function()
 		end
 	end
 end))
+end
 
 -- Anti-EnemyClaim + Anti-EnemyHurtMe + Anti-IdleRejoin hook
 if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
