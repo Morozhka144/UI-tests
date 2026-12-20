@@ -1366,6 +1366,22 @@ AFKSec:AddToggle({
 	end,
 })
 
+AFKSec:AddToggle({
+	Name = "Candy Cane Farm (1-Click)",
+	Description = "Фарм леденцов одной кнопкой: оптимальная зона Winter Hunt, приоритет на эльфов, Ghost + Godmode",
+	Default = false,
+	Callback = function(state)
+		if state then
+			afkMode = "Zone Farm (Mobs + Ores)"
+			afkZoneName = "Auto: Winter Hunt Zone"
+			afkIgnoreBosses = true
+			setAFKFarmState(true)
+		else
+			setAFKFarmState(false)
+		end
+	end,
+})
+
 AFKSec:AddDropdown({
 	Name = "AFK Mode",
 	Options = { "Zone Farm (Mobs + Ores)", "Mobs + Bosses + Auto Rebirth", "Training + Auto Rebirth" },
@@ -1378,7 +1394,7 @@ AFKSec:AddDropdown({
 	end,
 })
 
-local afkZoneOptions: { string } = { "Auto: Last Unlocked", "Auto: Second-to-Last Unlocked", "Auto: Climb (1st -> Last)" }
+local afkZoneOptions: { string } = { "Auto: Last Unlocked", "Auto: Second-to-Last Unlocked", "Auto: Climb (1st -> Last)", "Auto: Winter Hunt Zone" }
 for _, zName in ipairs(ZoneList) do
 	table.insert(afkZoneOptions, zName)
 end
@@ -2780,6 +2796,17 @@ task.spawn(function()
 						end
 					end
 				end
+				if afkFarmEnabled and afkZoneName == "Auto: Winter Hunt Zone" then
+					for _, e in ipairs(enemies) do
+						local m = e.Model
+						if m and e.Position and (type(myZone) ~= "string" or getZoneUnder(e.Position) == myZone) then
+							if m.Name:lower():find("elf") or m:GetAttribute("Elf") == true or m:GetAttribute("WinterElf") == true then
+								target = e
+								break
+							end
+						end
+					end
+				end
 				if afkFarmEnabled and afkZoneName == "Auto: Climb (1st -> Last)" and climbState.curTarget and climbState.targetIsBoss then
 					for _, e in ipairs(enemies) do
 						if e.Model == climbState.curTarget then
@@ -3351,6 +3378,8 @@ local function resolveAfkAreaKey(): string?
 		modeKey = "prev"
 	elseif afkZoneName == "Auto: Climb (1st -> Last)" then
 		modeKey = "climb"
+	elseif afkZoneName == "Auto: Winter Hunt Zone" then
+		modeKey = "winter"
 	end
 	if modeKey == nil then
 		return ZoneByName[afkZoneName]
@@ -3396,6 +3425,19 @@ local function resolveAfkAreaKey(): string?
 	end
 	if #unlocked == 0 then
 		return nil
+	end
+	if modeKey == "winter" then
+		local wcMod = ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Config") and ReplicatedStorage.Shared.Config:FindFirstChild("WinterConfig")
+		if wcMod then
+			local okW, wc = pcall(require, wcMod)
+			if okW and type(wc) == "table" and type(wc.HuntZone) == "function" then
+				local okH, _, _, gateKey = pcall(wc.HuntZone, data)
+				if okH and type(gateKey) == "string" and table.find(unlocked, gateKey) then
+					return gateKey
+				end
+			end
+		end
+		return unlocked[#unlocked]
 	end
 	if modeKey == "climb" then
 		climbState.totalUnlocked = #unlocked
@@ -3821,6 +3863,13 @@ ProfileSec:AddStat({
 	Name = "Rebirths",
 	Get = function()
 		return tostring((PlayerState and PlayerState.Data and PlayerState.Data.Rebirths) or 0)
+	end,
+})
+ProfileSec:AddStat({
+	Name = "Candy Canes",
+	Get = function()
+		local w = PlayerState and PlayerState.Data and PlayerState.Data.Winter26
+		return tostring((type(w) == "table" and w.Canes) or 0)
 	end,
 })
 ProfileSec:AddStat({
