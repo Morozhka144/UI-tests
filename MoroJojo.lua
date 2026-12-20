@@ -198,6 +198,7 @@ local climbState = {
 	nextAreaAfterMax = nil :: string?,
 	probeArea = nil :: string?,
 	probeUntil = 0,
+	homeWorld = 0,
 }
 
 local ZoneList: { string } = {}
@@ -1269,6 +1270,10 @@ local function setAFKFarmState(state: boolean)
 			climbState.curTarget = nil
 			climbState.bossBlockedUntil = 0
 			climbState.nextAdvanceAt = 0
+			climbState.probeArea = nil
+			climbState.probeUntil = 0
+			local h = getHRP()
+			climbState.homeWorld = if h and TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(h.Position)) or 0) else 0
 			ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
 			autoM1Enabled = true
 			autoSkillsEnabled = true
@@ -3289,6 +3294,7 @@ local function resolveAfkAreaKey(): string?
 	local gates = data and data.Gates
 	local unlocked: { string } = {}
 	local worldStartIdx: { [number]: number } = {}
+	local maxOpenWorld = 1
 	local firstLockedAfter: string? = nil
 	for w = 1, 10 do
 		local tbl = TeleportConfig and TeleportConfig["WORLD" .. tostring(w)]
@@ -3309,6 +3315,7 @@ local function resolveAfkAreaKey(): string?
 				end
 			end
 			if worldOpen then
+				maxOpenWorld = w
 				for i, z in ipairs(tbl) do
 					if i == 1 or z.Gate == "Tutorial" or (type(gates) == "table" and gates[z.Gate] == true) then
 						table.insert(unlocked, z.Area)
@@ -3351,8 +3358,8 @@ local function resolveAfkAreaKey(): string?
 				end
 			end
 			if not startIdx then
-				local curW = if hrp and TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(hrp.Position)) or 1) else 1
-				startIdx = worldStartIdx[curW] or 1
+				local targetW = if climbState.homeWorld > 0 then climbState.homeWorld else maxOpenWorld
+				startIdx = worldStartIdx[targetW] or worldStartIdx[maxOpenWorld] or 1
 			end
 			climbState.idx = startIdx :: number
 		end
@@ -3393,6 +3400,9 @@ task.spawn(function()
 						local curReb = tonumber(data and data.Rebirths) or 0
 						local myPower = tonumber(tostring(data and data.Power)) or 0
 						if climbState.lastRebirths >= 0 and (curReb > climbState.lastRebirths or (climbState.lastPower > 1e6 and myPower < climbState.lastPower * 0.01)) then
+							if TeleportConfig and TeleportConfig.WorldAt then
+								climbState.homeWorld = tonumber(TeleportConfig.WorldAt(hrp.Position)) or climbState.homeWorld
+							end
 							climbState.trainUntil = nowT + 40
 							climbState.idx = 0
 							climbState.curTarget = nil
