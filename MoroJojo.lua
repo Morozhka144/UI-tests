@@ -1370,7 +1370,7 @@ AFKSec:AddToggle({
 
 AFKSec:AddToggle({
 	Name = "Candy Cane Farm (1-Click)",
-	Description = "Фарм леденцов одной кнопкой: оптимальная зона Winter Hunt, приоритет на эльфов, Ghost + Godmode",
+	Description = "Фарм леденцов одной кнопкой: последняя открытая локация, приоритет на эльфов, Ghost + Godmode",
 	Default = false,
 	Callback = function(state)
 		if state then
@@ -3730,23 +3730,7 @@ local function resolveAfkAreaKey(): string?
 		return nil
 	end
 	if modeKey == "winter" then
-		local lastArea = unlocked[#unlocked]
-		local wcMod = ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Config") and ReplicatedStorage.Shared.Config:FindFirstChild("WinterConfig")
-		if wcMod then
-			local okW, wc = pcall(require, wcMod)
-			if okW and type(wc) == "table" and type(wc.HuntZone) == "function" then
-				local okH, _, _, gateKey = pcall(wc.HuntZone, data)
-				if okH and type(gateKey) == "string" and table.find(unlocked, gateKey) then
-					lastArea = gateKey
-				end
-			end
-		end
-		local lastIdx = table.find(unlocked, lastArea) or #unlocked
-		local prevArea = unlocked[math.max(1, lastIdx - 1)]
-		if climbState.winterUsePrev and prevArea and prevArea ~= lastArea then
-			return prevArea
-		end
-		return lastArea
+		return unlocked[#unlocked]
 	end
 	if modeKey == "climb" then
 		climbState.totalUnlocked = #unlocked
@@ -3811,22 +3795,7 @@ task.spawn(function()
 					local baseIgnoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
 					ignoreBosses = if (afkZoneName == "Auto: Climb (1st -> Last)" and nowT < climbState.bossBlockedUntil) then true else baseIgnoreBosses
 
-					if afkZoneName == "Auto: Winter Hunt Zone" and not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
-						local curArea = getZoneUnder(hrp.Position)
-						if curArea and nowT >= climbState.winterSwitchAt then
-							local hasAliveInZone = false
-							for _, e in ipairs(getFilteredEnemies(hrp.Position, 240)) do
-								if e.Position and getZoneUnder(e.Position) == curArea then
-									hasAliveInZone = true
-									break
-								end
-							end
-							if not hasAliveInZone then
-								climbState.winterUsePrev = not climbState.winterUsePrev
-								climbState.winterSwitchAt = nowT + 1.5
-							end
-						end
-					elseif afkZoneName == "Auto: Climb (1st -> Last)" then
+					if afkZoneName == "Auto: Climb (1st -> Last)" then
 						local data = PlayerState and PlayerState.Data
 						local curReb = tonumber(data and data.Rebirths) or 0
 						local myPower = tonumber(tostring(data and data.Power)) or 0
