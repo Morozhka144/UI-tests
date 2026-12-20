@@ -3323,8 +3323,18 @@ local function resolveAfkAreaKey(): string?
 		climbState.totalUnlocked = #unlocked
 		if climbState.idx <= 0 then
 			local hrp = getHRP()
-			local curW = if hrp and TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(hrp.Position)) or 1) else 1
-			climbState.idx = worldStartIdx[curW] or 1
+			local startIdx: number? = nil
+			if hrp and os.clock() >= climbState.trainUntil then
+				local curZ = getZoneUnder(hrp.Position)
+				if curZ then
+					startIdx = table.find(unlocked, curZ)
+				end
+			end
+			if not startIdx then
+				local curW = if hrp and TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(hrp.Position)) or 1) else 1
+				startIdx = worldStartIdx[curW] or 1
+			end
+			climbState.idx = startIdx :: number
 		end
 		return unlocked[math.clamp(climbState.idx, 1, #unlocked)]
 	end
@@ -3377,6 +3387,11 @@ task.spawn(function()
 
 						if nowT < climbState.trainUntil then
 							tpToBestTrainingStation()
+						elseif isBankingOrPickingUp or (autoPickupAll and hasPendingTargetOres()) then
+							-- Пока собираем руду или сдаём рюкзак — не считаем таймер боя по мобу
+							if not climbState.targetIsBoss then
+								climbState.curTarget = nil
+							end
 						else
 							local curArea = getZoneUnder(hrp.Position)
 							local prevModel = climbState.curTarget
@@ -3396,7 +3411,7 @@ task.spawn(function()
 										end
 										climbState.curTarget = nil
 										climbState.targetIsBoss = false
-									elseif ttk <= 1.8 and nowT >= climbState.nextAdvanceAt then
+									elseif ttk <= 2.5 and nowT >= climbState.nextAdvanceAt then
 										-- Обычный моб убит быстро: пробуем босса 1 раз (если жив и не в 60с блоке)
 										local bossModel: Model? = nil
 										if not baseIgnoreBosses and nowT >= climbState.bossBlockedUntil then
@@ -3414,9 +3429,9 @@ task.spawn(function()
 											climbState.targetStartT = nowT
 											climbState.targetStartHp = if bHum then bHum.Health else 0
 											climbState.targetIsBoss = true
-										elseif climbState.idx < climbState.totalUnlocked then
-											-- Босса нет: ваншот (<=0.4s) прыгает на +3, обычный быстрый килл на +1
-											local step = if ttk <= 0.4 then 3 else 1
+										elseif nowT >= climbState.bossBlockedUntil and climbState.idx < climbState.totalUnlocked then
+											-- Босса нет (на КД): ваншот (<=0.5s) прыгает на +3, быстрый килл на +1
+											local step = if ttk <= 0.5 then 3 else 1
 											climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + step)
 											climbState.nextAdvanceAt = nowT + 2.0
 											climbState.curTarget = nil
@@ -3452,7 +3467,7 @@ task.spawn(function()
 							end
 
 							if not climbState.curTarget then
-								local nearList = getFilteredEnemies(hrp.Position, 220)
+								local nearList = getFilteredEnemies(hrp.Position, 45)
 								for _, e in ipairs(nearList) do
 									if e.Model and e.Position and (not curArea or getZoneUnder(e.Position) == curArea) then
 										if e.Model:GetAttribute("Boss") ~= true then
