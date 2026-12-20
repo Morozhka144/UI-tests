@@ -1299,13 +1299,17 @@ local function setAFKFarmState(state: boolean)
 				RunService:Set3dRenderingEnabled(false)
 			end)
 		end
-		if afkMode == "Zone Farm (Mobs + Ores)" then
-			ignoreBosses = afkIgnoreBosses
+		if afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth" then
+			ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
 			autoM1Enabled = true
 			autoSkillsEnabled = true
 			autoTPToEnemy = true
 			autoPickupAll = true
 			autoBankOres = true
+			if afkMode == "Mobs + Bosses + Auto Rebirth" then
+				autoRebirth = true
+				autoTPBestTrain = false
+			end
 		else
 			autoRebirth = true
 			autoTPBestTrain = true
@@ -1357,7 +1361,7 @@ AFKSec:AddToggle({
 
 AFKSec:AddDropdown({
 	Name = "AFK Mode",
-	Options = { "Zone Farm (Mobs + Ores)", "Training + Auto Rebirth" },
+	Options = { "Zone Farm (Mobs + Ores)", "Mobs + Bosses + Auto Rebirth", "Training + Auto Rebirth" },
 	Default = "Zone Farm (Mobs + Ores)",
 	Callback = function(val)
 		afkMode = val
@@ -1484,10 +1488,12 @@ OresSec:AddToggle({
 	end,
 })
 
+local pickupRarityOpts = (EconomyConfig and EconomyConfig.RARITIES) or (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal", "Celestial", "Infinite", "Supreme", "Absolute" }
+
 OresSec:AddMultiDropdown({
 	Name = "Pickup Rarity Whitelist",
-	Options = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" },
-	Max = 12,
+	Options = pickupRarityOpts,
+	Max = #pickupRarityOpts,
 	Callback = function(selectedList)
 		table.clear(selectedPickupRarities)
 		for _, r in ipairs(selectedList) do
@@ -1555,10 +1561,12 @@ SellOresSec:AddToggle({
 	end,
 })
 
+local sellRarityOpts = (EconomyConfig and EconomyConfig.RARITIES) or (ForgeConfig and ForgeConfig.RARITIES) or { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal", "Celestial", "Infinite", "Supreme", "Absolute" }
+
 SellOresSec:AddMultiDropdown({
 	Name = "Rarities to Sell",
-	Options = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Cosmic", "Divine", "Ancient", "Ethereal", "Transcendent", "Eternal" },
-	Max = 12,
+	Options = sellRarityOpts,
+	Max = #sellRarityOpts,
 	Callback = function(selectedList)
 		table.clear(selectedSellRarities)
 		for _, r in ipairs(selectedList) do
@@ -3338,8 +3346,8 @@ task.spawn(function()
 				blockMeleeHits = true
 				autoDodge = false
 
-				if afkMode == "Zone Farm (Mobs + Ores)" then
-					ignoreBosses = afkIgnoreBosses
+				if afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth" then
+					ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
 					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
 						local areaKey = resolveAfkAreaKey()
 						local curZone = getZoneUnder(hrp.Position)
