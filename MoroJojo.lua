@@ -3244,6 +3244,11 @@ end)
 
 local climbState = {
 	idx = 1,
+	totalUnlocked = 1,
+	low = 1,
+	high = 0,
+	searching = false,
+	trainUntil = 0,
 	lastRebirths = -1,
 	lastLevel = 0,
 	curTarget = nil :: Model?,
@@ -3298,6 +3303,13 @@ local function resolveAfkAreaKey(): string?
 		return nil
 	end
 	if modeKey == "climb" then
+		climbState.totalUnlocked = #unlocked
+		if climbState.high == 0 then
+			climbState.low = 1
+			climbState.high = #unlocked
+			climbState.idx = math.max(1, math.floor((1 + #unlocked) * 0.5))
+			climbState.searching = true
+		end
 		return unlocked[math.clamp(climbState.idx, 1, #unlocked)]
 	end
 	local offsetFromEnd = if modeKey == "prev" then 1 else 0
@@ -3324,55 +3336,108 @@ task.spawn(function()
 						local data = PlayerState and PlayerState.Data
 						local curReb = tonumber(data and data.Rebirths) or 0
 						local curLvl = if PowerConfig and PowerConfig.Level and data and data.Power then (tonumber(PowerConfig.Level(data.Power)) or 1) else 1
+						local nowT = os.clock()
 						if climbState.lastRebirths >= 0 and (curReb > climbState.lastRebirths or curLvl < climbState.lastLevel - 15) then
-							climbState.idx = 1
+							climbState.trainUntil = nowT + 25
+							climbState.low = 1
+							climbState.high = 0
+							climbState.searching = true
 							climbState.curTarget = nil
-							climbState.cooldownUntil = os.clock() + 1.5
+							climbState.cooldownUntil = nowT + 1.5
+						elseif climbState.lastRebirths < 0 and curLvl <= 50 then
+							climbState.trainUntil = nowT + 25
+							climbState.low = 1
+							climbState.high = 0
+							climbState.searching = true
 						end
 						climbState.lastRebirths = curReb
 						climbState.lastLevel = curLvl
 
-						local nowT = os.clock()
-						local prevModel = climbState.curTarget
-						if prevModel then
-							local prevDead = (not prevModel.Parent) or (prevModel:GetAttribute("Dead") == true) or (prevModel:GetAttribute("DeadLocal") == true)
-							local prevHum = if prevModel.Parent then prevModel:FindFirstChildOfClass("Humanoid") else nil
-							if not prevDead and prevHum and prevHum.Health <= 0 then
-								prevDead = true
-							end
-							if prevDead then
-								if not climbState.targetIsBoss and (nowT - climbState.targetStartT) <= 2.2 and nowT >= climbState.cooldownUntil then
-									climbState.idx += 1
-									climbState.cooldownUntil = nowT + 2.5
+						if nowT < climbState.trainUntil then
+							tpToBestTrainingStation()
+						else
+							local myPower = tonumber(tostring(data and data.Power)) or 0
+							local prevModel = climbState.curTarget
+							if prevModel then
+								local prevDead = (not prevModel.Parent) or (prevModel:GetAttribute("Dead") == true) or (prevModel:GetAttribute("DeadLocal") == true)
+								local prevHum = if prevModel.Parent then prevModel:FindFirstChildOfClass("Humanoid") else nil
+								if not prevDead and prevHum and prevHum.Health <= 0 then
+									prevDead = true
 								end
-								climbState.curTarget = nil
-							elseif not climbState.targetIsBoss and prevHum and prevHum.MaxHealth > 0 then
-								if (nowT - climbState.targetStartT) >= 6.5 and prevHum.Health > prevHum.MaxHealth * 0.35 and climbState.idx > 1 and nowT >= climbState.cooldownUntil then
-									climbState.idx -= 1
-									climbState.cooldownUntil = nowT + 4.0
+								if prevDead then
+									if not climbState.targetIsBoss and (nowT - climbState.targetStartT) <= 2.2 and nowT >= climbState.cooldownUntil then
+										if climbState.searching and climbState.high > 0 then
+											climbState.low = math.min(climbState.totalUnlocked, climbState.idx + 1)
+											if climbState.low <= climbState.high then
+												climbState.idx = math.floor((climbState.low + climbState.high) * 0.5)
+											else
+												climbState.searching = false
+											end
+										else
+											climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + 1)
+										end
+										climbState.cooldownUntil = nowT + 2.0
+									end
 									climbState.curTarget = nil
+								elseif not climbState.targetIsBoss and prevHum and prevHum.MaxHealth > 0 then
+									if (nowT - climbState.targetStartT) >= 6.0 and prevHum.Health > prevHum.MaxHealth * 0.35 and climbState.idx > 1 and nowT >= climbState.cooldownUntil then
+										if climbState.searching and climbState.high > 0 then
+											climbState.high = math.max(1, climbState.idx - 1)
+											climbState.idx = math.max(1, math.floor((climbState.low + climbState.high) * 0.5))
+											if climbState.low >= climbState.high then
+												climbState.searching = false
+											end
+										else
+											climbState.idx = math.max(1, climbState.idx - 1)
+										end
+										climbState.cooldownUntil = nowT + 3.0
+										climbState.curTarget = nil
+									end
 								end
 							end
-						end
 
-						if not climbState.curTarget then
-							local curArea = getZoneUnder(hrp.Position)
-							local nearList = getFilteredEnemies(hrp.Position, 220)
-							for _, e in ipairs(nearList) do
-								if e.Model and e.Position and (not curArea or getZoneUnder(e.Position) == curArea) then
-									local isBoss = e.Model:GetAttribute("Boss") == true
-									if not isBoss then
-										climbState.curTarget = e.Model
-										climbState.targetStartT = nowT
-										climbState.targetIsBoss = false
-										break
+							if not climbState.curTarget then
+								local curArea = getZoneUnder(hrp.Position)
+								local nearList = getFilteredEnemies(hrp.Position, 220)
+								for _, e in ipairs(nearList) do
+									if e.Model and e.Position and (not curArea or getZoneUnder(e.Position) == curArea) then
+										local isBoss = e.Model:GetAttribute("Boss") == true
+										if not isBoss then
+											local eHum = e.Model:FindFirstChildOfClass("Humanoid")
+											if climbState.searching and climbState.high > 0 and eHum and eHum.MaxHealth > 0 and myPower > 0 and nowT >= climbState.cooldownUntil then
+												if eHum.MaxHealth > myPower * 5 and climbState.idx > 1 then
+													climbState.high = math.max(1, climbState.idx - 1)
+													climbState.idx = math.max(1, math.floor((climbState.low + climbState.high) * 0.5))
+													if climbState.low >= climbState.high then
+														climbState.searching = false
+													end
+													climbState.cooldownUntil = nowT + 1.2
+													break
+												elseif eHum.MaxHealth <= myPower * 0.05 and climbState.idx < climbState.totalUnlocked then
+													climbState.low = math.min(climbState.totalUnlocked, climbState.idx + 1)
+													if climbState.low <= climbState.high then
+														climbState.idx = math.floor((climbState.low + climbState.high) * 0.5)
+													else
+														climbState.searching = false
+													end
+													climbState.cooldownUntil = nowT + 1.2
+													break
+												else
+													climbState.searching = false
+												end
+											end
+											climbState.curTarget = e.Model
+											climbState.targetStartT = nowT
+											climbState.targetIsBoss = false
+											break
+										end
 									end
 								end
 							end
 						end
 					end
 
-					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
+					if (afkZoneName ~= "Auto: Climb (1st -> Last)" or os.clock() >= climbState.trainUntil) and not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
 						local areaKey = resolveAfkAreaKey()
 						local curZone = getZoneUnder(hrp.Position)
 						if areaKey and curZone ~= areaKey then
