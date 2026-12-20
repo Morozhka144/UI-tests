@@ -2680,6 +2680,7 @@ local origVfxHooks: { [string]: any }? = nil
 local function applyLowDetails(enabled: boolean)
 	lowDetailsToken += 1
 	local myToken = lowDetailsToken
+	pcall(applyAfkCleaner, false)
 	if lowDetailsConn then
 		lowDetailsConn:Disconnect()
 		lowDetailsConn = nil
@@ -2842,6 +2843,199 @@ MoveSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		applyLowDetails(state)
+	end,
+})
+
+local applyAfkCleaner: (enabled: boolean) -> ()
+do
+local afkCleanerEnabled = false
+local afkCleanerToken = 0
+local afkCleanerConns: { RBXScriptConnection } = {}
+local afkHiddenWorlds: { [Instance]: Instance } = {}
+local afkHiddenViewports: { [Instance]: Instance } = {}
+local afkHiddenPets: { [Instance]: Instance } = {}
+
+local function getCurrentWorldNum(): number?
+	local hrp = getHRP()
+	if not hrp then
+		return nil
+	end
+	if TeleportConfig and type(TeleportConfig.WorldAt) == "function" then
+		local ok, w = pcall(TeleportConfig.WorldAt, hrp.Position)
+		if ok and type(w) == "number" then
+			return w
+		end
+	end
+	return nil
+end
+
+local function syncAfkWorlds(enabled: boolean)
+	local worldsFolder = workspace:FindFirstChild("Worlds")
+	if not enabled or not worldsFolder then
+		for wObj, origParent in pairs(afkHiddenWorlds) do
+			if wObj and origParent and origParent.Parent then
+				pcall(function()
+					wObj.Parent = origParent
+				end)
+			end
+		end
+		table.clear(afkHiddenWorlds)
+		return
+	end
+	local curW = getCurrentWorldNum()
+	if not curW then
+		return
+	end
+	local keepName = "World" .. tostring(curW)
+	local toRestore = {}
+	for wObj, origParent in pairs(afkHiddenWorlds) do
+		if wObj.Name == keepName and origParent and origParent.Parent then
+			table.insert(toRestore, { wObj, origParent })
+		end
+	end
+	for _, pair in ipairs(toRestore) do
+		pcall(function()
+			pair[1].Parent = pair[2]
+		end)
+		afkHiddenWorlds[pair[1]] = nil
+	end
+	for _, child in ipairs(worldsFolder:GetChildren()) do
+		if child.Name ~= keepName and string.sub(child.Name, 1, 5) == "World" then
+			afkHiddenWorlds[child] = worldsFolder
+			pcall(function()
+				child.Parent = nil
+			end)
+		end
+	end
+end
+
+applyAfkCleaner = function(enabled: boolean)
+	afkCleanerEnabled = enabled
+	afkCleanerToken += 1
+	local myToken = afkCleanerToken
+	for _, c in ipairs(afkCleanerConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(afkCleanerConns)
+
+	if not enabled then
+		syncAfkWorlds(false)
+		for wm, origParent in pairs(afkHiddenViewports) do
+			if wm and origParent and origParent.Parent then
+				pcall(function()
+					wm.Parent = origParent
+				end)
+			end
+		end
+		table.clear(afkHiddenViewports)
+		for pet, origParent in pairs(afkHiddenPets) do
+			if pet and origParent and origParent.Parent then
+				pcall(function()
+					pet.Parent = origParent
+				end)
+			end
+		end
+		table.clear(afkHiddenPets)
+		return
+	end
+
+	-- 1. Скрываем неактивные миры (разгружает физику и примитивы)
+	syncAfkWorlds(true)
+
+	-- 2. Выгружаем тяжёлые 3D-модели из ViewportFrame в StudUI (Stands/Winter ~35k инстансов)
+	task.spawn(function()
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		local studUI = pg and pg:FindFirstChild("StudUI")
+		local panelArea = studUI and studUI:FindFirstChild("Root") and studUI.Root:FindFirstChild("PanelArea")
+		if panelArea then
+			for i, desc in ipairs(panelArea:GetDescendants()) do
+				if not running or not afkCleanerEnabled or afkCleanerToken ~= myToken then
+					break
+				end
+				if desc:IsA("WorldModel") and desc.Parent and desc.Parent:IsA("ViewportFrame") then
+					afkHiddenViewports[desc] = desc.Parent
+					pcall(function()
+						desc.Parent = nil
+					end)
+				end
+				if i % 400 == 0 then
+					task.wait()
+				end
+			end
+		end
+	end)
+
+	-- 3. Прячем чужих питомцев (ClientPets)
+	local cpFolder = workspace:FindFirstChild("ClientPets")
+	local myPrefix = LocalPlayer.Name .. "_"
+	local function handlePet(pet: Instance)
+		if pet.Name ~= "PetFX" and string.sub(pet.Name, 1, #myPrefix) ~= myPrefix then
+			afkHiddenPets[pet] = cpFolder
+			pcall(function()
+				pet.Parent = nil
+			end)
+		end
+	end
+	if cpFolder then
+		for _, pet in ipairs(cpFolder:GetChildren()) do
+			handlePet(pet)
+		end
+		local cpConn = cpFolder.ChildAdded:Connect(function(pet)
+			if running and afkCleanerEnabled and afkCleanerToken == myToken then
+				task.defer(function()
+					if running and afkCleanerEnabled and afkCleanerToken == myToken and pet.Parent == cpFolder then
+						handlePet(pet)
+					end
+				end)
+			end
+		end)
+		table.insert(afkCleanerConns, cpConn)
+		table.insert(extraConnections, cpConn)
+	end
+
+	-- 4. Периодическая синхронизация мира, дальних EnemyUI и чистка эффектов
+	task.spawn(function()
+		while running and afkCleanerEnabled and afkCleanerToken == myToken do
+			syncAfkWorlds(true)
+			local hrp = getHRP()
+			local myPos = hrp and hrp.Position
+			if myPos then
+				local eui = workspace:FindFirstChild("EnemyUI")
+				if eui then
+					for _, bb in ipairs(eui:GetChildren()) do
+						if bb:IsA("BillboardGui") and bb.Enabled and bb.Adornee and bb.Adornee:IsA("BasePart") then
+							if (bb.Adornee.Position - myPos).Magnitude > 250 then
+								bb.Enabled = false
+							end
+						end
+					end
+				end
+			end
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LocalPlayer and p.Character then
+					for _, d in ipairs(p.Character:GetDescendants()) do
+						if d:IsA("BasePart") then
+							d.LocalTransparencyModifier = 1
+						elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
+							d.Enabled = false
+						end
+					end
+				end
+			end
+			task.wait(2.5)
+		end
+	end)
+end
+end
+
+MoveSec:AddToggle({
+	Name = "AFK Memory & FPS Cleaner",
+	Description = "Отключает неактивные миры, 3D-модели в StudUI, чужих петов/игроков и чистит лаги при долгом АФК",
+	Default = false,
+	Callback = function(state)
+		applyAfkCleaner(state)
 	end,
 })
 
@@ -4042,6 +4236,7 @@ _G.__MoroJojoHubCleanup = function()
 	if isGhost then
 		disableGhost()
 	end
+	pcall(applyAfkCleaner, false)
 	if lowDetailsConn then
 		lowDetailsConn:Disconnect()
 		lowDetailsConn = nil
