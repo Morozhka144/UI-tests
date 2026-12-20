@@ -64,10 +64,6 @@ local Client = ReplicatedStorage:WaitForChild("Client")
 
 local PlayerState = require(Client.Core.PlayerState)
 local PredictedCast = require(Client.Core.PredictedCast)
-local origPredictedCastRun = PredictedCast and PredictedCast.Run
-local CharacterAnimations = require(Client.Core.CharacterAnimations)
-local origCharAnimPlay = CharacterAnimations and CharacterAnimations.Play
-local noSkillAnimsEnabled = false
 local lastAnimCastAt: { [string]: number } = {}
 local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
@@ -1101,60 +1097,6 @@ AttackSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoTPToEnemy = state
-	end,
-})
-
-AttackSec:AddToggle({
-	Name = "Anim Only On Real CD",
-	Description = "В Input/ручном режиме проигрывает анимацию и VFX скилла только раз в его реальный КД (напр. 20с)",
-	Default = false,
-	Callback = function(state)
-		noSkillAnimsEnabled = state
-		if state then
-			table.clear(lastAnimCastAt)
-			if PredictedCast and origPredictedCastRun then
-				PredictedCast.Run = function(ctx, ...)
-					local def = type(ctx) == "table" and ctx.Def or nil
-					local id = def and def.Id
-					local cd = def and tonumber(def.Cooldown) or 0
-					if type(id) == "string" and cd > 0.5 then
-						local now = os.clock()
-						if now - (lastAnimCastAt[id] or 0) < cd then
-							return nil
-						end
-						lastAnimCastAt[id] = now
-					end
-					return origPredictedCastRun(ctx, ...)
-				end
-			end
-			if CharacterAnimations and origCharAnimPlay then
-				CharacterAnimations.Play = function(char, animName, ...)
-					local key = tostring(animName or "char")
-					local now = os.clock()
-					if now - (lastAnimCastAt[key] or 0) < 1.0 then
-						return nil
-					end
-					lastAnimCastAt[key] = now
-					return origCharAnimPlay(char, animName, ...)
-				end
-			end
-		else
-			if PredictedCast and origPredictedCastRun then
-				PredictedCast.Run = origPredictedCastRun
-			end
-			if CharacterAnimations and origCharAnimPlay then
-				CharacterAnimations.Play = origCharAnimPlay
-			end
-		end
-	end,
-})
-
-AttackSec:AddToggle({
-	Name = "Smart Optimal Move (Boss DPS)",
-	Description = "Сам вычисляет скилл с макс. DPS для текущего стенда и бьёт им босса (с ожиданием CastLock)",
-	Default = false,
-	Callback = function(state)
-		smartBossAttack = state
 	end,
 })
 
@@ -2620,6 +2562,75 @@ MoveSec:AddToggle({
 	end,
 })
 
+local lowDetailsConn: RBXScriptConnection? = nil
+local function applyLowDetails(enabled: boolean)
+	if lowDetailsConn then
+		lowDetailsConn:Disconnect()
+		lowDetailsConn = nil
+	end
+	local lighting = game:GetService("Lighting")
+	pcall(function()
+		lighting.GlobalShadows = not enabled
+		for _, eff in ipairs(lighting:GetChildren()) do
+			if eff:IsA("BloomEffect") or eff:IsA("BlurEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") then
+				eff.Enabled = not enabled
+			end
+		end
+	end)
+	local telegraphs = workspace:FindFirstChild("_EnemyTelegraphs")
+	local oreDrops = workspace:FindFirstChild("LocalOreDrops")
+	local function processObj(obj: Instance, hide: boolean)
+		if (telegraphs and obj:IsDescendantOf(telegraphs)) or (oreDrops and obj:IsDescendantOf(oreDrops)) then
+			return
+		end
+		if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Sparkles") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+			if hide then
+				if obj:GetAttribute("MoroOrigLdmEn") == nil then
+					obj:SetAttribute("MoroOrigLdmEn", obj.Enabled)
+				end
+				obj.Enabled = false
+			else
+				local orig = obj:GetAttribute("MoroOrigLdmEn")
+				if type(orig) == "boolean" then
+					obj.Enabled = orig
+				end
+			end
+		elseif obj:IsA("BasePart") then
+			if hide and obj.CastShadow then
+				obj:SetAttribute("MoroOrigShadow", true)
+				obj.CastShadow = false
+			elseif not hide and obj:GetAttribute("MoroOrigShadow") == true then
+				obj.CastShadow = true
+			end
+		end
+	end
+	task.spawn(function()
+		for i, obj in ipairs(workspace:GetDescendants()) do
+			processObj(obj, enabled)
+			if i % 800 == 0 then
+				task.wait()
+			end
+		end
+	end)
+	if enabled then
+		lowDetailsConn = workspace.DescendantAdded:Connect(function(obj)
+			if running then
+				processObj(obj, true)
+			end
+		end)
+		table.insert(extraConnections, lowDetailsConn)
+	end
+end
+
+MoveSec:AddToggle({
+	Name = "Low Details Mode (FPS Boost)",
+	Description = "Отключает партиклы, эффекты ударов, лучи, тени, свет и постобработку",
+	Default = false,
+	Callback = function(state)
+		applyLowDetails(state)
+	end,
+})
+
 MoveSec:AddToggle({
 	Name = "Disable 3D Rendering (AFK)",
 	Description = "Отключает 3D-рендер для снижения нагрузки на телефон/ПК (интерфейс остаётся)",
@@ -2649,9 +2660,6 @@ end
 --                              LOOPS                                    --
 -- ===================================================================== --
 
-local smartBossAttack = false
-local bestMoveCache: { [string]: string } = {}
-
 local function getMoveMeta(moveId: string): (number, boolean)
 	if AbilityConfig and AbilityConfig.Get then
 		local ok, def = pcall(AbilityConfig.Get, moveId)
@@ -2663,58 +2671,11 @@ local function getMoveMeta(moveId: string): (number, boolean)
 	return 0.25, true
 end
 
-local function estimateMoveDps(moveId: string): number
-	local lock = getMoveMeta(moveId)
-	local moves = BasicHeroConfig and BasicHeroConfig.Moves
-	local m = moves and moves[moveId]
-	if type(m) ~= "table" then
-		return 1 / math.max(lock, 0.15)
-	end
-	local dmg = tonumber(m.Damage) or 0
-	local finalDmg = tonumber(m.FinalDamage) or 0
-	local count = tonumber(m.Count) or tonumber(m.Hits) or tonumber(m.Ticks)
-	local totalDmg = 0
-	if count and count > 0 then
-		totalDmg = dmg * count + finalDmg
-	elseif type(m.Interval) == "number" and m.Interval > 0 then
-		local estHits = math.max(1, math.floor((lock * 0.75) / m.Interval))
-		totalDmg = dmg * estHits + finalDmg
-	else
-		totalDmg = dmg + finalDmg
-	end
-	return totalDmg / math.max(lock, 0.15)
-end
-
-local function getBestDpsMove(standId: string): string?
-	if bestMoveCache[standId] then
-		return bestMoveCache[standId]
-	end
-	local deck = StandDecks and StandDecks[standId]
-	if not deck then
-		return nil
-	end
-	local bestId: string? = deck.Primary
-	local bestDps = -1
-	for _, moveId in ipairs({ deck.Primary, deck[1] and deck[1].Id, deck[2] and deck[2].Id, deck[3] and deck[3].Id }) do
-		if type(moveId) == "string" and moveId ~= "" then
-			local dps = estimateMoveDps(moveId)
-			if dps > bestDps then
-				bestDps = dps
-				bestId = moveId
-			end
-		end
-	end
-	if bestId then
-		bestMoveCache[standId] = bestId
-	end
-	return bestId
-end
-
 -- Auto M1 & Skills
 task.spawn(function()
 	local useAbility = Remotes:FindFirstChild("UseAbility")
 	while running do
-		if (autoM1Enabled or autoSkillsEnabled or autoTPToEnemy or smartBossAttack) and useAbility then
+		if (autoM1Enabled or autoSkillsEnabled or autoTPToEnemy) and useAbility then
 			local hrp = getHRP()
 			local standId = getEquippedStand()
 			if hrp and standId then
@@ -2766,34 +2727,25 @@ task.spawn(function()
 						if #hitList > 0 then
 							local movesQueue: { string } = {}
 							local abilitiesTbl = AbilityConfig and (AbilityConfig.Abilities or AbilityConfig)
-							local isBossTarget = target.Model and target.Model:GetAttribute("Boss") == true
-							local useSmartOptimal = smartBossAttack and (isBossTarget or not (autoM1Enabled or autoSkillsEnabled))
-							if useSmartOptimal then
-								local bestMove = getBestDpsMove(standId)
-								if bestMove then
-									table.insert(movesQueue, bestMove)
-								end
-							else
-								if autoSkillsEnabled and skillsMode == "Remote" then
-									local cdMult = if Progression and Progression.CooldownMultiplier and PlayerState and PlayerState.Data then (tonumber(Progression.CooldownMultiplier(PlayerState.Data, LocalPlayer.Character)) or 1) else 1
-									local nowClk = os.clock()
-									for slot = 1, 4 do
-										if selectedSkillSlots[slot] then
-											local move = deck[slot]
-											if move and move.Id then
-												local mCfg = abilitiesTbl and abilitiesTbl[move.Id]
-												local rawCd = if type(mCfg) == "table" and tonumber(mCfg.Cooldown) then tonumber(mCfg.Cooldown) :: number else 1
-												local realCd = math.max(0.3, rawCd * cdMult)
-												if nowClk - (lastAnimCastAt["skill_" .. move.Id] or 0) >= realCd then
-													table.insert(movesQueue, move.Id)
-												end
+							if autoSkillsEnabled and skillsMode == "Remote" then
+								local cdMult = if Progression and Progression.CooldownMultiplier and PlayerState and PlayerState.Data then (tonumber(Progression.CooldownMultiplier(PlayerState.Data, LocalPlayer.Character)) or 1) else 1
+								local nowClk = os.clock()
+								for slot = 1, 4 do
+									if selectedSkillSlots[slot] then
+										local move = deck[slot]
+										if move and move.Id then
+											local mCfg = abilitiesTbl and abilitiesTbl[move.Id]
+											local rawCd = if type(mCfg) == "table" and tonumber(mCfg.Cooldown) then tonumber(mCfg.Cooldown) :: number else 1
+											local realCd = math.max(0.3, rawCd * cdMult)
+											if nowClk - (lastAnimCastAt["skill_" .. move.Id] or 0) >= realCd then
+												table.insert(movesQueue, move.Id)
 											end
 										end
 									end
 								end
-								if autoM1Enabled and deck.Primary then
-									table.insert(movesQueue, deck.Primary)
-								end
+							end
+							if autoM1Enabled and deck.Primary then
+								table.insert(movesQueue, deck.Primary)
 							end
 
 							if #movesQueue > 0 then
@@ -2804,7 +2756,7 @@ task.spawn(function()
 									local tPos = tEnemy.Position
 									local tDist = (tPos - hrp.Position).Magnitude
 									for _, moveId in ipairs(movesQueue) do
-										if not running or not (autoM1Enabled or autoSkillsEnabled or smartBossAttack) then
+										if not running or not (autoM1Enabled or autoSkillsEnabled) then
 											break
 										end
 										local mCfg = abilitiesTbl and abilitiesTbl[moveId]
@@ -2818,7 +2770,7 @@ task.spawn(function()
 											pcall(function()
 												useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
 											end)
-											if useSmartOptimal or isSkill then
+											if isSkill then
 												task.wait(castLock + 0.02)
 											end
 										end
@@ -3670,12 +3622,6 @@ Window:AddSettingsTab()
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
 	running = false
-	if PredictedCast and origPredictedCastRun then
-		PredictedCast.Run = origPredictedCastRun
-	end
-	if CharacterAnimations and origCharAnimPlay then
-		CharacterAnimations.Play = origCharAnimPlay
-	end
 	if CutsceneSkip and origCutsceneSkipShow then
 		CutsceneSkip.Show = origCutsceneSkipShow
 	end
