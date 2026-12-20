@@ -1371,7 +1371,7 @@ AFKSec:AddDropdown({
 	end,
 })
 
-local afkZoneOptions: { string } = { "Auto: Last Unlocked", "Auto: Second-to-Last Unlocked" }
+local afkZoneOptions: { string } = { "Auto: Last Unlocked", "Auto: Second-to-Last Unlocked", "Auto: Climb (1st -> Last)" }
 for _, zName in ipairs(ZoneList) do
 	table.insert(afkZoneOptions, zName)
 end
@@ -3287,14 +3287,26 @@ task.spawn(function()
 	end
 end)
 
+local climbState = {
+	idx = 1,
+	lastRebirths = -1,
+	lastLevel = 0,
+	curTarget = nil :: Model?,
+	targetStartT = 0,
+	targetIsBoss = false,
+	cooldownUntil = 0,
+}
+
 local function resolveAfkAreaKey(): string?
-	local offsetFromEnd: number? = nil
+	local modeKey: string? = nil
 	if afkZoneName == "Auto: Last Unlocked" then
-		offsetFromEnd = 0
+		modeKey = "last"
 	elseif afkZoneName == "Auto: Second-to-Last Unlocked" then
-		offsetFromEnd = 1
+		modeKey = "prev"
+	elseif afkZoneName == "Auto: Climb (1st -> Last)" then
+		modeKey = "climb"
 	end
-	if offsetFromEnd == nil then
+	if modeKey == nil then
 		return ZoneByName[afkZoneName]
 	end
 	local data = PlayerState and PlayerState.Data
@@ -3330,6 +3342,10 @@ local function resolveAfkAreaKey(): string?
 	if #unlocked == 0 then
 		return nil
 	end
+	if modeKey == "climb" then
+		return unlocked[math.clamp(climbState.idx, 1, #unlocked)]
+	end
+	local offsetFromEnd = if modeKey == "prev" then 1 else 0
 	return unlocked[math.max(1, #unlocked - offsetFromEnd)]
 end
 
@@ -3348,6 +3364,59 @@ task.spawn(function()
 
 				if afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth" then
 					ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
+
+					if afkZoneName == "Auto: Climb (1st -> Last)" then
+						local data = PlayerState and PlayerState.Data
+						local curReb = tonumber(data and data.Rebirths) or 0
+						local curLvl = if PowerConfig and PowerConfig.Level and data and data.Power then (tonumber(PowerConfig.Level(data.Power)) or 1) else 1
+						if climbState.lastRebirths >= 0 and (curReb > climbState.lastRebirths or curLvl < climbState.lastLevel - 15) then
+							climbState.idx = 1
+							climbState.curTarget = nil
+							climbState.cooldownUntil = os.clock() + 1.5
+						end
+						climbState.lastRebirths = curReb
+						climbState.lastLevel = curLvl
+
+						local nowT = os.clock()
+						local prevModel = climbState.curTarget
+						if prevModel then
+							local prevDead = (not prevModel.Parent) or (prevModel:GetAttribute("Dead") == true) or (prevModel:GetAttribute("DeadLocal") == true)
+							local prevHum = if prevModel.Parent then prevModel:FindFirstChildOfClass("Humanoid") else nil
+							if not prevDead and prevHum and prevHum.Health <= 0 then
+								prevDead = true
+							end
+							if prevDead then
+								if not climbState.targetIsBoss and (nowT - climbState.targetStartT) <= 2.2 and nowT >= climbState.cooldownUntil then
+									climbState.idx += 1
+									climbState.cooldownUntil = nowT + 2.5
+								end
+								climbState.curTarget = nil
+							elseif not climbState.targetIsBoss and prevHum and prevHum.MaxHealth > 0 then
+								if (nowT - climbState.targetStartT) >= 6.5 and prevHum.Health > prevHum.MaxHealth * 0.35 and climbState.idx > 1 and nowT >= climbState.cooldownUntil then
+									climbState.idx -= 1
+									climbState.cooldownUntil = nowT + 4.0
+									climbState.curTarget = nil
+								end
+							end
+						end
+
+						if not climbState.curTarget then
+							local curArea = getZoneUnder(hrp.Position)
+							local nearList = getFilteredEnemies(hrp.Position, 220)
+							for _, e in ipairs(nearList) do
+								if e.Model and e.Position and (not curArea or getZoneUnder(e.Position) == curArea) then
+									local isBoss = e.Model:GetAttribute("Boss") == true
+									if not isBoss then
+										climbState.curTarget = e.Model
+										climbState.targetStartT = nowT
+										climbState.targetIsBoss = false
+										break
+									end
+								end
+							end
+						end
+					end
+
 					if not isBankingOrPickingUp and not (autoPickupAll and hasPendingTargetOres()) then
 						local areaKey = resolveAfkAreaKey()
 						local curZone = getZoneUnder(hrp.Position)
@@ -3369,7 +3438,7 @@ task.spawn(function()
 					tpToBestTrainingStation()
 				end
 			end
-			task.wait(1.0)
+			task.wait(if afkZoneName == "Auto: Climb (1st -> Last)" then 0.25 else 0.8)
 		else
 			task.wait(0.5)
 		end
