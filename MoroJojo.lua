@@ -3335,28 +3335,41 @@ task.spawn(function()
 					if afkZoneName == "Auto: Climb (1st -> Last)" then
 						local data = PlayerState and PlayerState.Data
 						local curReb = tonumber(data and data.Rebirths) or 0
-						local curLvl = if PowerConfig and PowerConfig.Level and data and data.Power then (tonumber(PowerConfig.Level(data.Power)) or 1) else 1
+						local myPower = tonumber(tostring(data and data.Power)) or 0
 						local nowT = os.clock()
-						if climbState.lastRebirths >= 0 and (curReb > climbState.lastRebirths or curLvl < climbState.lastLevel - 15) then
+						if climbState.lastRebirths >= 0 and (curReb > climbState.lastRebirths or (climbState.lastLevel > 1e6 and myPower < climbState.lastLevel * 0.01)) then
 							climbState.trainUntil = nowT + 25
 							climbState.low = 1
 							climbState.high = 0
 							climbState.searching = true
 							climbState.curTarget = nil
 							climbState.cooldownUntil = nowT + 1.5
-						elseif climbState.lastRebirths < 0 and curLvl <= 50 then
+						elseif climbState.lastRebirths < 0 and myPower < 1e7 then
 							climbState.trainUntil = nowT + 25
 							climbState.low = 1
 							climbState.high = 0
 							climbState.searching = true
 						end
 						climbState.lastRebirths = curReb
-						climbState.lastLevel = curLvl
+						climbState.lastLevel = myPower
 
 						if nowT < climbState.trainUntil then
 							tpToBestTrainingStation()
 						else
-							local myPower = tonumber(tostring(data and data.Power)) or 0
+							local curArea = getZoneUnder(hrp.Position)
+							local function advanceClimbZone()
+								if climbState.searching and climbState.high > 0 then
+									climbState.low = math.min(climbState.totalUnlocked, climbState.idx + 1)
+									if climbState.low <= climbState.high then
+										climbState.idx = math.floor((climbState.low + climbState.high) * 0.5)
+									else
+										climbState.searching = false
+									end
+								else
+									climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + 1)
+								end
+								climbState.cooldownUntil = nowT + 2.0
+							end
 							local prevModel = climbState.curTarget
 							if prevModel then
 								local prevDead = (not prevModel.Parent) or (prevModel:GetAttribute("Dead") == true) or (prevModel:GetAttribute("DeadLocal") == true)
@@ -3365,22 +3378,37 @@ task.spawn(function()
 									prevDead = true
 								end
 								if prevDead then
-									if not climbState.targetIsBoss and (nowT - climbState.targetStartT) <= 2.2 and nowT >= climbState.cooldownUntil then
-										if climbState.searching and climbState.high > 0 then
-											climbState.low = math.min(climbState.totalUnlocked, climbState.idx + 1)
-											if climbState.low <= climbState.high then
-												climbState.idx = math.floor((climbState.low + climbState.high) * 0.5)
-											else
-												climbState.searching = false
-											end
+									local ttk = nowT - climbState.targetStartT
+									if climbState.targetIsBoss then
+										if ttk <= 8.0 and nowT >= climbState.cooldownUntil then
+											advanceClimbZone()
 										else
-											climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + 1)
+											climbState.searching = false
 										end
-										climbState.cooldownUntil = nowT + 2.0
+										climbState.curTarget = nil
+									elseif ttk <= 2.2 and nowT >= climbState.cooldownUntil then
+										-- Пробуем сначала убить живого босса в этой зоне, если он заспавнен (3 мин КД не ждём)
+										local bossModel: Model? = nil
+										local nearBossCheck = getFilteredEnemies(hrp.Position, 240)
+										for _, be in ipairs(nearBossCheck) do
+											if be.Model and be.Position and be.Model:GetAttribute("Boss") == true and (not curArea or getZoneUnder(be.Position) == curArea) then
+												bossModel = be.Model
+												break
+											end
+										end
+										if bossModel then
+											climbState.curTarget = bossModel
+											climbState.targetStartT = nowT
+											climbState.targetIsBoss = true
+										else
+											advanceClimbZone()
+											climbState.curTarget = nil
+										end
+									else
+										climbState.curTarget = nil
 									end
-									climbState.curTarget = nil
-								elseif not climbState.targetIsBoss and prevHum and prevHum.MaxHealth > 0 then
-									if (nowT - climbState.targetStartT) >= 6.0 and prevHum.Health > prevHum.MaxHealth * 0.35 and climbState.idx > 1 and nowT >= climbState.cooldownUntil then
+								elseif prevHum and prevHum.MaxHealth > 0 then
+									if not climbState.targetIsBoss and (nowT - climbState.targetStartT) >= 6.0 and prevHum.Health > prevHum.MaxHealth * 0.35 and climbState.idx > 1 and nowT >= climbState.cooldownUntil then
 										if climbState.searching and climbState.high > 0 then
 											climbState.high = math.max(1, climbState.idx - 1)
 											climbState.idx = math.max(1, math.floor((climbState.low + climbState.high) * 0.5))
@@ -3392,12 +3420,16 @@ task.spawn(function()
 										end
 										climbState.cooldownUntil = nowT + 3.0
 										climbState.curTarget = nil
+									elseif climbState.targetIsBoss and (nowT - climbState.targetStartT) >= 10.0 and prevHum.Health > prevHum.MaxHealth * 0.35 then
+										-- Босс слишком жирный — остаёмся на этой зоне фармить дальше
+										climbState.searching = false
+										climbState.curTarget = nil
+										climbState.cooldownUntil = nowT + 5.0
 									end
 								end
 							end
 
 							if not climbState.curTarget then
-								local curArea = getZoneUnder(hrp.Position)
 								local nearList = getFilteredEnemies(hrp.Position, 220)
 								for _, e in ipairs(nearList) do
 									if e.Model and e.Position and (not curArea or getZoneUnder(e.Position) == curArea) then
