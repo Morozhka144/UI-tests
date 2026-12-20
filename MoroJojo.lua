@@ -73,7 +73,33 @@ local EnemyUI = require(Client.UI.World.EnemyUI)
 local ZoneLocator = require(Client.Core.ZoneLocator)
 local QuestsUI = require(Client.UI.V2.QuestsUI)
 local CutsceneSkip = require(Client.UI.V2.CutsceneSkip)
-local origCutsceneSkipShow = CutsceneSkip and CutsceneSkip.Show
+local cutsceneOrigs = {
+	skipShow = CutsceneSkip and CutsceneSkip.Show,
+	arrowMod = (function()
+		local cs = Client:FindFirstChild("Cutscenes")
+		local m = cs and cs:FindFirstChild("ArrowAwakening")
+		if m then
+			local ok, mod = pcall(require, m)
+			if ok then
+				return mod
+			end
+		end
+		return nil
+	end)(),
+	awakeningMod = (function()
+		local cs = Client:FindFirstChild("Cutscenes")
+		local m = cs and cs:FindFirstChild("Awakening")
+		if m then
+			local ok, mod = pcall(require, m)
+			if ok then
+				return mod
+			end
+		end
+		return nil
+	end)(),
+}
+cutsceneOrigs.arrowPlay = cutsceneOrigs.arrowMod and cutsceneOrigs.arrowMod.Play
+cutsceneOrigs.awakeningPlay = cutsceneOrigs.awakeningMod and cutsceneOrigs.awakeningMod.Play
 local StandDecks = require(Shared.Combat.StandDecks)
 local CardStats = require(Shared.Rules.CardStats)
 local AbilityConfig = require(Shared.Config.AbilityConfig)
@@ -1625,21 +1651,49 @@ local function applyForgeSkip()
 end
 
 ForgeSec:AddToggle({
-	Name = "Auto Skip Forge Cutscene",
-	Description = "Автоматически включает Skip в кузне и мгновенно скипает катсцены (CutsceneSkip.Show)",
+	Name = "Auto Skip Cutscenes (Forge + Arrow)",
+	Description = "Автоматически включает Skip в кузне и мгновенно скипает катсцены кузни и стрелы",
 	Default = false,
 	Callback = function(state)
 		autoForgeSkip = state
-		if CutsceneSkip and origCutsceneSkipShow then
+		if CutsceneSkip and cutsceneOrigs.skipShow then
 			CutsceneSkip.Show = if state
 				then function(onSkip, ...)
 					if autoForgeSkip and running and type(onSkip) == "function" then
 						task.defer(onSkip)
 						return
 					end
-					return origCutsceneSkipShow(onSkip, ...)
+					return cutsceneOrigs.skipShow(onSkip, ...)
 				end
-				else origCutsceneSkipShow
+				else cutsceneOrigs.skipShow
+		end
+		if cutsceneOrigs.arrowMod and cutsceneOrigs.arrowPlay then
+			cutsceneOrigs.arrowMod.Play = if state
+				then function(standId, onDone, ...)
+					if autoForgeSkip and running then
+						if type(onDone) == "function" then
+							task.defer(onDone)
+						end
+						return
+					end
+					return cutsceneOrigs.arrowPlay(standId, onDone, ...)
+				end
+				else cutsceneOrigs.arrowPlay
+		end
+		if cutsceneOrigs.awakeningMod and cutsceneOrigs.awakeningPlay then
+			cutsceneOrigs.awakeningMod.Play = if state
+				then function(a1, a2, ...)
+					if autoForgeSkip and running then
+						if type(a2) == "function" then
+							task.defer(a2)
+						elseif type(a1) == "function" then
+							task.defer(a1)
+						end
+						return
+					end
+					return cutsceneOrigs.awakeningPlay(a1, a2, ...)
+				end
+				else cutsceneOrigs.awakeningPlay
 		end
 		if state then
 			applyForgeSkip()
@@ -3788,8 +3842,14 @@ Window:AddSettingsTab()
 -- Cleanup при перезапуске
 _G.__MoroJojoHubCleanup = function()
 	running = false
-	if CutsceneSkip and origCutsceneSkipShow then
-		CutsceneSkip.Show = origCutsceneSkipShow
+	if CutsceneSkip and cutsceneOrigs.skipShow then
+		CutsceneSkip.Show = cutsceneOrigs.skipShow
+	end
+	if cutsceneOrigs.arrowMod and cutsceneOrigs.arrowPlay then
+		cutsceneOrigs.arrowMod.Play = cutsceneOrigs.arrowPlay
+	end
+	if cutsceneOrigs.awakeningMod and cutsceneOrigs.awakeningPlay then
+		cutsceneOrigs.awakeningMod.Play = cutsceneOrigs.awakeningPlay
 	end
 	if blackScreenGui then
 		pcall(function()
