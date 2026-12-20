@@ -103,6 +103,7 @@ local selectedSkillSlots: { [number]: boolean } = {
 	[1] = true,
 	[2] = true,
 	[3] = true,
+	[4] = true,
 }
 local ignoreBosses = false
 local attackTargets: { [string]: boolean } = {
@@ -1020,8 +1021,8 @@ AttackSec:AddToggle({
 })
 
 AttackSec:AddToggle({
-	Name = "Auto Use Skills (1, 2, 3)",
-	Description = "Автоматически прожимает способности стенда 1, 2 и 3",
+	Name = "Auto Use Skills (1-4)",
+	Description = "Автоматически прожимает способности стенда 1–4 строго по их реальному КД и CastLock",
 	Default = false,
 	Callback = function(state)
 		autoSkillsEnabled = state
@@ -1030,13 +1031,14 @@ AttackSec:AddToggle({
 
 AttackSec:AddMultiDropdown({
 	Name = "Skills to Use",
-	Options = { "Skill 1", "Skill 2", "Skill 3" },
-	Default = { "Skill 1", "Skill 2", "Skill 3" },
-	Max = 3,
+	Options = { "Skill 1", "Skill 2", "Skill 3", "Skill 4" },
+	Default = { "Skill 1", "Skill 2", "Skill 3", "Skill 4" },
+	Max = 4,
 	Callback = function(selectedList)
 		selectedSkillSlots[1] = false
 		selectedSkillSlots[2] = false
 		selectedSkillSlots[3] = false
+		selectedSkillSlots[4] = false
 		for _, item in ipairs(selectedList) do
 			if item == "Skill 1" then
 				selectedSkillSlots[1] = true
@@ -1044,6 +1046,8 @@ AttackSec:AddMultiDropdown({
 				selectedSkillSlots[2] = true
 			elseif item == "Skill 3" then
 				selectedSkillSlots[3] = true
+			elseif item == "Skill 4" then
+				selectedSkillSlots[4] = true
 			end
 		end
 	end,
@@ -2753,6 +2757,7 @@ task.spawn(function()
 
 						if #hitList > 0 then
 							local movesQueue: { string } = {}
+							local abilitiesTbl = AbilityConfig and (AbilityConfig.Abilities or AbilityConfig)
 							local isBossTarget = target.Model and target.Model:GetAttribute("Boss") == true
 							local useSmartOptimal = smartBossAttack and (isBossTarget or not (autoM1Enabled or autoSkillsEnabled))
 							if useSmartOptimal then
@@ -2762,11 +2767,18 @@ task.spawn(function()
 								end
 							else
 								if autoSkillsEnabled and skillsMode == "Remote" then
-									for slot = 1, 3 do
+									local cdMult = if Progression and Progression.CooldownMultiplier and PlayerState and PlayerState.Data then (tonumber(Progression.CooldownMultiplier(PlayerState.Data, LocalPlayer.Character)) or 1) else 1
+									local nowClk = os.clock()
+									for slot = 1, 4 do
 										if selectedSkillSlots[slot] then
 											local move = deck[slot]
 											if move and move.Id then
-												table.insert(movesQueue, move.Id)
+												local mCfg = abilitiesTbl and abilitiesTbl[move.Id]
+												local rawCd = if type(mCfg) == "table" and tonumber(mCfg.Cooldown) then tonumber(mCfg.Cooldown) :: number else 1
+												local realCd = math.max(0.3, rawCd * cdMult)
+												if nowClk - (lastAnimCastAt["skill_" .. move.Id] or 0) >= realCd then
+													table.insert(movesQueue, move.Id)
+												end
 											end
 										end
 									end
@@ -2777,7 +2789,6 @@ task.spawn(function()
 							end
 
 							if #movesQueue > 0 then
-								local abilitiesTbl = AbilityConfig and (AbilityConfig.Abilities or AbilityConfig)
 								for _, tEnemy in ipairs(hitList) do
 									if not running then
 										break
@@ -2791,11 +2802,15 @@ task.spawn(function()
 										local mCfg = abilitiesTbl and abilitiesTbl[moveId]
 										local mReach = if type(mCfg) == "table" and tonumber(mCfg.Range or mCfg.Reach) then math.min(attackRange, tonumber(mCfg.Range or mCfg.Reach) :: number) else attackRange
 										if tDist <= mReach then
+											local isSkill = moveId ~= deck.Primary
+											if isSkill then
+												lastAnimCastAt["skill_" .. moveId] = os.clock()
+											end
 											local castLock, isPredict = getMoveMeta(moveId)
 											pcall(function()
 												useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
 											end)
-											if useSmartOptimal then
+											if useSmartOptimal or isSkill then
 												task.wait(castLock + 0.02)
 											end
 										end
@@ -2809,7 +2824,7 @@ task.spawn(function()
 								local root = stud and stud:FindFirstChild("Root")
 								local abFrame = root and root:FindFirstChild("Abilities")
 								if abFrame then
-									for slot = 1, 3 do
+									for slot = 1, 4 do
 										if selectedSkillSlots[slot] then
 											local btn = abFrame:FindFirstChild("Ability" .. tostring(slot))
 											if btn and btn:IsA("GuiButton") and btn.Visible then
