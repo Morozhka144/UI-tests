@@ -378,7 +378,8 @@ local function findBestSafeSpot(hrpPos: Vector3): Vector3?
 	end
 
 	if bestXZ then
-		local safeY = if not isGhost then (raycastGroundY(bestXZ.X, hrpPos.Y, bestXZ.Z) or hrpPos.Y) else hrpPos.Y
+		local gY = raycastGroundY(bestXZ.X, hrpPos.Y + 30, bestXZ.Z)
+		local safeY = if not isGhost then (gY or hrpPos.Y) else (if gY then (gY - ghostDepth) else hrpPos.Y)
 		return Vector3.new(bestXZ.X, safeY, bestXZ.Z)
 	end
 	return nil
@@ -2701,7 +2702,8 @@ task.spawn(function()
 							local u = if dir.Magnitude > 0.1 then dir.Unit else Vector3.new(0, 0, 1)
 							local dest = target.Position + u * 18
 							if not isPointUnsafe(flatVec(dest), dodgeMargin, target.Position.Y) then
-								local sy = if not isGhost then (raycastGroundY(dest.X, target.Position.Y, dest.Z) or target.Position.Y) else (target.Position.Y - ghostDepth)
+								local gY = raycastGroundY(dest.X, target.Position.Y + 20, dest.Z)
+								local sy = if not isGhost then (gY or target.Position.Y) else ((gY or target.Position.Y) - ghostDepth)
 								hrp.CFrame = CFrame.lookAt(Vector3.new(dest.X, sy, dest.Z), Vector3.new(target.Position.X, sy, target.Position.Z))
 								hrp.AssemblyLinearVelocity = Vector3.zero
 							end
@@ -3322,12 +3324,20 @@ task.spawn(function()
 		if afkFarmEnabled then
 			local hrp = getHRP()
 			if hrp then
+				local trainingNow = (afkMode == "Training + Auto Rebirth") or (afkMode ~= "Training + Auto Rebirth" and afkZoneName == "Auto: Climb (1st -> Last)" and os.clock() < climbState.trainUntil)
 				ghostDepth = 8
-				if not isGhost then
-					enableGhost()
+				if trainingNow then
+					if isGhost then
+						disableGhost()
+					end
+					autoDodge = false
+				else
+					if not isGhost then
+						enableGhost()
+					end
+					autoDodge = (afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth")
 				end
 				blockMeleeHits = true
-				autoDodge = (afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth")
 
 				if afkMode == "Zone Farm (Mobs + Ores)" or afkMode == "Mobs + Bosses + Auto Rebirth" then
 					ignoreBosses = if afkMode == "Mobs + Bosses + Auto Rebirth" then false else afkIgnoreBosses
@@ -3400,8 +3410,12 @@ task.spawn(function()
 											climbState.curTarget = bossModel
 											climbState.targetStartT = nowT
 											climbState.targetIsBoss = true
-										else
+										elseif climbState.idx < climbState.totalUnlocked then
+											-- Босса нет (на КД): если следующая локация открыта, пробуем там моба
 											advanceClimbZone()
+											climbState.curTarget = nil
+										else
+											-- Следующая локация закрыта: остаёмся фармить здесь
 											climbState.curTarget = nil
 										end
 									else
@@ -3418,13 +3432,13 @@ task.spawn(function()
 										else
 											climbState.idx = math.max(1, climbState.idx - 1)
 										end
-										climbState.cooldownUntil = nowT + 3.0
+										climbState.cooldownUntil = nowT + 15.0
 										climbState.curTarget = nil
 									elseif climbState.targetIsBoss and (nowT - climbState.targetStartT) >= 10.0 and prevHum.Health > prevHum.MaxHealth * 0.35 then
 										-- Босс слишком жирный — остаёмся на этой зоне фармить дальше
 										climbState.searching = false
 										climbState.curTarget = nil
-										climbState.cooldownUntil = nowT + 5.0
+										climbState.cooldownUntil = nowT + 15.0
 									end
 								end
 							end
