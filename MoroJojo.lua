@@ -3404,10 +3404,9 @@ task.spawn(function()
 								if prevDead then
 									local ttk = nowT - climbState.targetStartT
 									if climbState.targetIsBoss then
-										-- Босс побеждён
-										if ttk <= 12.0 and climbState.idx < climbState.totalUnlocked and nowT >= climbState.nextAdvanceAt then
+										-- Босс побеждён: сразу идём на следующую открытую зону
+										if ttk <= 12.0 and climbState.idx < climbState.totalUnlocked then
 											climbState.idx += 1
-											climbState.nextAdvanceAt = nowT + 2.0
 										end
 										climbState.curTarget = nil
 										climbState.targetIsBoss = false
@@ -3433,7 +3432,6 @@ task.spawn(function()
 											-- Босса нет (на КД): ваншот (<=0.5s) прыгает на +3, быстрый килл на +1
 											local step = if ttk <= 0.5 then 3 else 1
 											climbState.idx = math.min(climbState.totalUnlocked, climbState.idx + step)
-											climbState.nextAdvanceAt = nowT + 2.0
 											climbState.curTarget = nil
 										else
 											climbState.curTarget = nil
