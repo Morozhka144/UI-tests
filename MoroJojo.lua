@@ -112,9 +112,6 @@ local attackTargets: { [string]: boolean } = {
 local attackSpeedLevel = 7
 local attackRange = 42
 local autoTPToEnemy = false
-local noCooldownsEnabled = false
-local hyperBurstEnabled = false
-local hyperBurstCount = 5
 local multiTargetAttack = false
 
 -- Dodge
@@ -188,15 +185,15 @@ local antiIdleBypass = true
 
 local ZoneList: { string } = {}
 local ZoneByName: { [string]: string } = {}
-for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
-	local label = "[W1] " .. z.Name
-	table.insert(ZoneList, label)
-	ZoneByName[label] = z.Area
-end
-for _, z in ipairs(TeleportConfig.WORLD2 or {}) do
-	local label = "[W2] " .. z.Name
-	table.insert(ZoneList, label)
-	ZoneByName[label] = z.Area
+for w = 1, 10 do
+	local tbl = TeleportConfig and TeleportConfig["WORLD" .. tostring(w)]
+	if type(tbl) == "table" then
+		for _, z in ipairs(tbl) do
+			local label = "[W" .. tostring(w) .. "] " .. tostring(z.Name or z.Area)
+			table.insert(ZoneList, label)
+			ZoneByName[label] = z.Area
+		end
+	end
 end
 local selectedZoneName = ZoneList[1] or "[W1] Park Outskirts"
 afkZoneName = selectedZoneName
@@ -937,8 +934,8 @@ local function bankCarriedOres(force: boolean?): boolean
 	if not force and carried <= 0 then
 		return false
 	end
-	local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
-	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+	local worldNum = if TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(hrp.Position)) or 1) else (if hrp.Position.X > 1500 then 2 elseif hrp.Position.X < -4000 then 3 else 1)
+	local baseCF = if worldNum >= 2 then LocalPlayer:GetAttribute("World" .. tostring(worldNum) .. "Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
 	if typeof(baseCF) ~= "CFrame" then
 		baseCF = LocalPlayer:GetAttribute("BaseSpawn")
 	end
@@ -1100,27 +1097,6 @@ AttackSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoTPToEnemy = state
-	end,
-})
-
-AttackSec:AddToggle({
-	Name = "No Skill Cooldowns (Client)",
-	Description = "Отключает КД способностей и M1 в AbilityController (CooldownsEnabled = false)",
-	Default = false,
-	Callback = function(state)
-		noCooldownsEnabled = state
-		pcall(function()
-			workspace:SetAttribute("CooldownsEnabled", not state)
-		end)
-	end,
-})
-
-AttackSec:AddToggle({
-	Name = "Zero-CD Skills (CastLock Sync)",
-	Description = "Спамит выбранные скиллы/M1 без КД, выжидая ровно CastLock чтобы не сбивать хиты",
-	Default = false,
-	Callback = function(state)
-		hyperBurstEnabled = state
 	end,
 })
 
@@ -1289,9 +1265,24 @@ local function setBlackScreen(enabled: boolean)
 	end
 end
 
+local afkPrevState: { [string]: boolean }? = nil
 local function setAFKFarmState(state: boolean)
 	afkFarmEnabled = state
 	if state then
+		if not afkPrevState then
+			afkPrevState = {
+				autoM1Enabled = autoM1Enabled,
+				autoSkillsEnabled = autoSkillsEnabled,
+				autoTPToEnemy = autoTPToEnemy,
+				autoPickupAll = autoPickupAll,
+				autoBankOres = autoBankOres,
+				autoRebirth = autoRebirth,
+				autoTPBestTrain = autoTPBestTrain,
+				blockMeleeHits = blockMeleeHits,
+				ignoreBosses = ignoreBosses,
+				isGhost = isGhost,
+			}
+		end
 		ghostDepth = 8
 		if not isGhost then
 			enableGhost()
@@ -1317,17 +1308,32 @@ local function setAFKFarmState(state: boolean)
 			tpToBestTrainingStation()
 		end
 	else
-		autoM1Enabled = false
-		autoSkillsEnabled = false
-		autoTPToEnemy = false
-		autoPickupAll = false
-		autoBankOres = false
-		autoRebirth = false
-		autoTPBestTrain = false
-		blockMeleeHits = false
-		ignoreBosses = false
-		if isGhost then
-			disableGhost()
+		local prev = afkPrevState
+		afkPrevState = nil
+		if prev then
+			autoM1Enabled = prev.autoM1Enabled
+			autoSkillsEnabled = prev.autoSkillsEnabled
+			autoTPToEnemy = prev.autoTPToEnemy
+			autoPickupAll = prev.autoPickupAll
+			autoBankOres = prev.autoBankOres
+			autoRebirth = prev.autoRebirth
+			autoTPBestTrain = prev.autoTPBestTrain
+			blockMeleeHits = prev.blockMeleeHits
+			ignoreBosses = prev.ignoreBosses
+			if isGhost and not prev.isGhost then
+				disableGhost()
+			end
+		else
+			autoTPToEnemy = false
+			autoPickupAll = false
+			autoBankOres = false
+			autoRebirth = false
+			autoTPBestTrain = false
+			blockMeleeHits = false
+			ignoreBosses = false
+			if isGhost then
+				disableGhost()
+			end
 		end
 		setBlackScreen(false)
 		pcall(function()
@@ -2298,14 +2304,22 @@ local function getZoneUnder(pos: Vector3): string?
 		end
 	end
 	local worlds = workspace:FindFirstChild("Worlds")
-	local w2 = worlds and worlds:FindFirstChild("World2")
-	local areas = w2 and w2:FindFirstChild("Areas")
-	if not areas then
+	if not worlds then
+		return nil
+	end
+	local areasFolders: { Instance } = {}
+	for _, w in ipairs(worlds:GetChildren()) do
+		local af = w:FindFirstChild("Areas")
+		if af then
+			table.insert(areasFolders, af)
+		end
+	end
+	if #areasFolders == 0 then
 		return nil
 	end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { areas }
+	params.FilterDescendantsInstances = areasFolders
 	params.RespectCanCollide = true
 	local hit = workspace:Raycast(rayOrigin, Vector3.new(0, -100, 0), params)
 	if not hit or not hit.Instance then
@@ -2313,7 +2327,7 @@ local function getZoneUnder(pos: Vector3): string?
 	end
 	local cur: Instance? = hit.Instance
 	while cur and cur.Parent do
-		if cur.Parent == areas then
+		if cur.Parent.Name == "Areas" and cur.Parent.Parent and cur.Parent.Parent.Parent == worlds then
 			local areaId = cur:GetAttribute("AreaId")
 			return if type(areaId) == "string" then areaId else nil
 		end
@@ -2498,8 +2512,8 @@ TeleportSec:AddButton({
 		if not hrp then
 			return
 		end
-		local inWorld2 = if TeleportConfig and TeleportConfig.WorldAt then (TeleportConfig.WorldAt(hrp.Position) == 2) else (hrp.Position.X > 1500)
-	local baseCF = if inWorld2 then LocalPlayer:GetAttribute("World2Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
+		local worldNum = if TeleportConfig and TeleportConfig.WorldAt then (tonumber(TeleportConfig.WorldAt(hrp.Position)) or 1) else (if hrp.Position.X > 1500 then 2 elseif hrp.Position.X < -4000 then 3 else 1)
+	local baseCF = if worldNum >= 2 then LocalPlayer:GetAttribute("World" .. tostring(worldNum) .. "Spawn") else LocalPlayer:GetAttribute("BaseSpawn")
 		if typeof(baseCF) ~= "CFrame" then
 			baseCF = LocalPlayer:GetAttribute("BaseSpawn")
 		end
@@ -2781,7 +2795,7 @@ task.spawn(function()
 											pcall(function()
 												useAbility:FireServer(standId, moveId, tPos, isPredict, PredictedCast.NextCastId())
 											end)
-											if hyperBurstEnabled or useSmartOptimal then
+											if useSmartOptimal then
 												task.wait(castLock + 0.02)
 											end
 										end
@@ -2809,11 +2823,7 @@ task.spawn(function()
 					end
 				end
 			end
-			if not hyperBurstEnabled then
-				task.wait(math.max(0.05, 0.52 - attackSpeedLevel * 0.05))
-			else
-				task.wait(0.02)
-			end
+			task.wait(math.max(0.05, 0.52 - attackSpeedLevel * 0.05))
 		else
 			task.wait(0.25)
 		end
@@ -3267,15 +3277,30 @@ local function resolveAfkAreaKey(): string?
 	local data = PlayerState and PlayerState.Data
 	local gates = data and data.Gates
 	local unlocked: { string } = {}
-	for _, z in ipairs(TeleportConfig.WORLD1 or {}) do
-		if z.Gate == "Tutorial" or (type(gates) == "table" and gates[z.Gate] == true) then
-			table.insert(unlocked, z.Area)
-		end
-	end
-	if data and data.World2Revealed then
-		for _, z in ipairs(TeleportConfig.WORLD2 or {}) do
-			if z.Gate == "Harbor" or (type(gates) == "table" and gates[z.Gate] == true) then
-				table.insert(unlocked, z.Area)
+	for w = 1, 10 do
+		local tbl = TeleportConfig and TeleportConfig["WORLD" .. tostring(w)]
+		if type(tbl) == "table" and #tbl > 0 then
+			local worldOpen = (w == 1)
+			if not worldOpen and data then
+				if TeleportConfig.RouteOpen then
+					local okRoute, openRes = pcall(TeleportConfig.RouteOpen, data, w)
+					if okRoute and openRes == true then
+						worldOpen = true
+					end
+				end
+				if not worldOpen and data["World" .. tostring(w) .. "Revealed"] == true then
+					worldOpen = true
+				end
+				if not worldOpen and type(gates) == "table" and tbl[1].Gate and gates[tbl[1].Gate] == true then
+					worldOpen = true
+				end
+			end
+			if worldOpen then
+				for i, z in ipairs(tbl) do
+					if i == 1 or z.Gate == "Tutorial" or (type(gates) == "table" and gates[z.Gate] == true) then
+						table.insert(unlocked, z.Area)
+					end
+				end
 			end
 		end
 	end
@@ -3561,11 +3586,6 @@ _G.__MoroJojoHubCleanup = function()
 	end
 	if CutsceneSkip and origCutsceneSkipShow then
 		CutsceneSkip.Show = origCutsceneSkipShow
-	end
-	if noCooldownsEnabled then
-		pcall(function()
-			workspace:SetAttribute("CooldownsEnabled", true)
-		end)
 	end
 	if blackScreenGui then
 		pcall(function()
