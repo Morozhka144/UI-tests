@@ -2680,6 +2680,9 @@ local origVfxHooks: { [string]: any }? = nil
 local function applyLowDetails(enabled: boolean)
 	lowDetailsToken += 1
 	local myToken = lowDetailsToken
+	if type(_G.__MoroFireServerState) == "table" then
+		_G.__MoroFireServerState.handler = nil
+	end
 	pcall(applyAfkCleaner, false)
 	if lowDetailsConn then
 		lowDetailsConn:Disconnect()
@@ -3285,28 +3288,46 @@ table.insert(extraConnections, RunService.Heartbeat:Connect(function()
 end))
 end
 
--- Anti-EnemyClaim + Anti-EnemyHurtMe + Anti-IdleRejoin hook
-if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-	pcall(function()
-		local enemyClaim = Remotes:FindFirstChild("EnemyClaim")
-		local enemyHurtMe = Remotes:FindFirstChild("EnemyHurtMe")
-		local requestIdleRejoin = Remotes:FindFirstChild("RequestIdleRejoin")
-		local oldNamecall: any = nil
-		oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-			if running and not checkcaller() then
-				local method = getnamecallmethod()
-				if method == "FireServer" then
-					if blockMeleeHits and (self == enemyClaim or self == enemyHurtMe) then
-						return nil
-					end
-					if (antiIdleBypass or afkFarmEnabled) and requestIdleRejoin and self == requestIdleRejoin then
+-- Anti-EnemyClaim + Anti-EnemyHurtMe + Anti-IdleRejoin hook (ONLY FireServer, NOT global __namecall)
+do
+	local enemyClaim = Remotes:FindFirstChild("EnemyClaim")
+	local enemyHurtMe = Remotes:FindFirstChild("EnemyHurtMe")
+	local requestIdleRejoin = Remotes:FindFirstChild("RequestIdleRejoin")
+	local stateTbl = _G.__MoroFireServerState
+	if type(stateTbl) ~= "table" then
+		stateTbl = {}
+		_G.__MoroFireServerState = stateTbl
+	end
+	stateTbl.handler = function(self: any): boolean
+		if not running then
+			return false
+		end
+		if blockMeleeHits and (self == enemyClaim or self == enemyHurtMe) then
+			return true
+		end
+		if (antiIdleBypass or afkFarmEnabled) and requestIdleRejoin and self == requestIdleRejoin then
+			return true
+		end
+		return false
+	end
+	if not stateTbl.hooked and type(hookfunction) == "function" then
+		stateTbl.hooked = true
+		pcall(function()
+			local dummy = Instance.new("RemoteEvent")
+			local origFire = dummy.FireServer
+			dummy:Destroy()
+			local oldFire: any = nil
+			oldFire = hookfunction(origFire, newcclosure(function(self, ...)
+				if not checkcaller() then
+					local h = _G.__MoroFireServerState and _G.__MoroFireServerState.handler
+					if h and h(self) then
 						return nil
 					end
 				end
-			end
-			return oldNamecall(self, ...)
-		end))
-	end)
+				return oldFire(self, ...)
+			end))
+		end)
+	end
 end
 
 -- Fast Pickup & Chests Loop
@@ -4204,6 +4225,9 @@ _G.__MoroJojoHubCleanup = function()
 	end)
 	if isGhost then
 		disableGhost()
+	end
+	if type(_G.__MoroFireServerState) == "table" then
+		_G.__MoroFireServerState.handler = nil
 	end
 	pcall(applyAfkCleaner, false)
 	if lowDetailsConn then
