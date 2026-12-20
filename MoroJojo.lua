@@ -3449,7 +3449,7 @@ task.spawn(function()
 										-- Обычный моб убит быстро: пробуем босса 1 раз (если жив и не в 60с блоке)
 										local bossModel: Model? = nil
 										if not baseIgnoreBosses and nowT >= climbState.bossBlockedUntil then
-											local nearBossCheck = getFilteredEnemies(hrp.Position, 240)
+											local nearBossCheck = getFilteredEnemies(hrp.Position, 400)
 											for _, be in ipairs(nearBossCheck) do
 												if be.Model and be.Position and be.Model:GetAttribute("Boss") == true and (not curArea or getZoneUnder(be.Position) == curArea) then
 													bossModel = be.Model
