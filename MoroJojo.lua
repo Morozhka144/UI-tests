@@ -2674,23 +2674,106 @@ MoveSec:AddToggle({
 })
 
 local lowDetailsConn: RBXScriptConnection? = nil
+local lowDetailsVfxConn: RBXScriptConnection? = nil
+local lowDetailsToken = 0
+local origVfxHooks: { [string]: any }? = nil
 local function applyLowDetails(enabled: boolean)
+	lowDetailsToken += 1
+	local myToken = lowDetailsToken
 	if lowDetailsConn then
 		lowDetailsConn:Disconnect()
 		lowDetailsConn = nil
 	end
+	if lowDetailsVfxConn then
+		lowDetailsVfxConn:Disconnect()
+		lowDetailsVfxConn = nil
+	end
+	pcall(function()
+		local HeroVFX = require(ReplicatedStorage.Client.VFX.HeroVFX)
+		local StandFX = require(ReplicatedStorage.Client.VFX.StandFX)
+		if not origVfxHooks then
+			origVfxHooks = {
+				hEmit = HeroVFX.Emit,
+				hShake = HeroVFX.Shake,
+				sShake = StandFX.Shake,
+			}
+		end
+		if enabled then
+			HeroVFX.Emit = function() end
+			HeroVFX.Shake = function() end
+			StandFX.Shake = function() end
+		elseif origVfxHooks then
+			HeroVFX.Emit = origVfxHooks.hEmit
+			HeroVFX.Shake = origVfxHooks.hShake
+			StandFX.Shake = origVfxHooks.sShake
+		end
+	end)
+	pcall(function()
+		local sRemote = Remotes:FindFirstChild("Settings")
+		if sRemote and sRemote:IsA("RemoteEvent") then
+			if enabled then
+				sRemote:FireServer("Effects", "Lite")
+				sRemote:FireServer("Shake", false)
+				sRemote:FireServer("OthersCosmetics", false)
+			else
+				sRemote:FireServer("Effects", "Auto")
+				sRemote:FireServer("Shake", true)
+				sRemote:FireServer("OthersCosmetics", true)
+			end
+		end
+	end)
 	local lighting = game:GetService("Lighting")
 	pcall(function()
 		lighting.GlobalShadows = not enabled
+		if enabled then
+			lighting.FogEnd = 1e9
+		end
 		for _, eff in ipairs(lighting:GetChildren()) do
-			if eff:IsA("BloomEffect") or eff:IsA("BlurEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") then
+			if eff:IsA("Atmosphere") then
+				if enabled then
+					if eff:GetAttribute("MoroOrigParent") == nil then
+						eff:SetAttribute("MoroOrigDensity", eff.Density)
+					end
+					eff.Density = 0
+				elseif eff:GetAttribute("MoroOrigDensity") ~= nil then
+					eff.Density = eff:GetAttribute("MoroOrigDensity")
+				end
+			elseif eff:IsA("BloomEffect") or eff:IsA("BlurEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("SunRaysEffect") then
 				eff.Enabled = not enabled
 			end
 		end
 	end)
 	pcall(function()
+		local terrain = workspace.Terrain
+		if terrain and enabled then
+			terrain.WaterWaveSize = 0
+			terrain.WaterWaveSpeed = 0
+			terrain.WaterReflectance = 0
+			terrain.WaterTransparency = 0
+			terrain.Decoration = false
+		end
+	end)
+	pcall(function()
 		settings().Rendering.QualityLevel = if enabled then Enum.QualityLevel.Level01 else Enum.QualityLevel.Automatic
 	end)
+	local heroVfxFolder = workspace:FindFirstChild("_HeroVFX")
+	if heroVfxFolder and enabled then
+		pcall(function()
+			heroVfxFolder:ClearAllChildren()
+		end)
+		lowDetailsVfxConn = heroVfxFolder.ChildAdded:Connect(function(child)
+			if running and lowDetailsToken == myToken then
+				task.defer(function()
+					if child.Parent then
+						pcall(function()
+							child:Destroy()
+						end)
+					end
+				end)
+			end
+		end)
+		table.insert(extraConnections, lowDetailsVfxConn)
+	end
 	local telegraphs = workspace:FindFirstChild("_EnemyTelegraphs")
 	local oreDrops = workspace:FindFirstChild("LocalOreDrops")
 	local function processObj(obj: Instance, hide: boolean)
@@ -2709,19 +2792,43 @@ local function applyLowDetails(enabled: boolean)
 					obj.Enabled = orig
 				end
 			end
-		end
-	end
-	for _, folderName in ipairs({ "VFX", "Debris", "Effects", "MapDebris", "Visuals" }) do
-		local folder = workspace:FindFirstChild(folderName)
-		if folder then
-			for _, obj in ipairs(folder:GetDescendants()) do
-				processObj(obj, enabled)
+		elseif hide and obj:IsA("BasePart") then
+			obj.CastShadow = false
+			obj.Reflectance = 0
+			if obj.Material ~= Enum.Material.SmoothPlastic then
+				obj.Material = Enum.Material.SmoothPlastic
+			end
+		elseif obj:IsA("Decal") or obj:IsA("Texture") then
+			if hide then
+				if obj:GetAttribute("MoroOrigDecalT") == nil then
+					obj:SetAttribute("MoroOrigDecalT", obj.Transparency)
+				end
+				obj.Transparency = 1
+			else
+				local orig = obj:GetAttribute("MoroOrigDecalT")
+				if type(orig) == "number" then
+					obj.Transparency = orig
+				end
 			end
 		end
 	end
 	if enabled then
+		local worldsFolder = workspace:FindFirstChild("Worlds")
+		if worldsFolder then
+			task.spawn(function()
+				for i, obj in ipairs(worldsFolder:GetDescendants()) do
+					if not running or lowDetailsToken ~= myToken then
+						break
+					end
+					processObj(obj, true)
+					if i % 250 == 0 then
+						task.wait()
+					end
+				end
+			end)
+		end
 		lowDetailsConn = workspace.DescendantAdded:Connect(function(obj)
-			if running and (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Sparkles") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")) then
+			if running and lowDetailsToken == myToken and (obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Sparkles") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")) then
 				processObj(obj, true)
 			end
 		end)
@@ -2730,8 +2837,8 @@ local function applyLowDetails(enabled: boolean)
 end
 
 MoveSec:AddToggle({
-	Name = "Low Details Mode (FPS Boost)",
-	Description = "Отключает партиклы, эффекты ударов, лучи, тени, свет и постобработку",
+	Name = "Low Details Mode (Max FPS)",
+	Description = "Убирает эффекты атак/скиллов (_HeroVFX), текстуры, траву, тени, свет и ставит Lite режим",
 	Default = false,
 	Callback = function(state)
 		applyLowDetails(state)
