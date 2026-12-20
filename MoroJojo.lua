@@ -2846,8 +2846,7 @@ MoveSec:AddToggle({
 	end,
 })
 
-local applyAfkCleaner: (enabled: boolean) -> ()
-do
+local applyAfkCleaner = (function()
 local afkCleanerEnabled = false
 local afkCleanerToken = 0
 local afkCleanerConns: { RBXScriptConnection } = {}
@@ -2909,7 +2908,7 @@ local function syncAfkWorlds(enabled: boolean)
 	end
 end
 
-applyAfkCleaner = function(enabled: boolean)
+local function applyAfkCleaner(enabled: boolean)
 	afkCleanerEnabled = enabled
 	afkCleanerToken += 1
 	local myToken = afkCleanerToken
@@ -3028,7 +3027,8 @@ applyAfkCleaner = function(enabled: boolean)
 		end
 	end)
 end
-end
+return applyAfkCleaner
+end)()
 
 MoveSec:AddToggle({
 	Name = "AFK Memory & FPS Cleaner",
