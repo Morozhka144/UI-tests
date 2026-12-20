@@ -183,6 +183,19 @@ local afkZoneName = "Park Outskirts"
 local afkIgnoreBosses = true
 local afkDisable3D = false
 local antiIdleBypass = true
+local climbState = {
+	idx = 0,
+	totalUnlocked = 1,
+	trainUntil = 0,
+	lastRebirths = -1,
+	lastPower = 0,
+	curTarget = nil :: Model?,
+	targetStartT = 0,
+	targetStartHp = 0,
+	targetIsBoss = false,
+	bossBlockedUntil = 0,
+	nextAdvanceAt = 0,
+}
 
 local ZoneList: { string } = {}
 local ZoneByName: { [string]: string } = {}
@@ -2668,20 +2681,6 @@ end
 -- ===================================================================== --
 --                              LOOPS                                    --
 -- ===================================================================== --
-
-local climbState = {
-	idx = 0,
-	totalUnlocked = 1,
-	trainUntil = 0,
-	lastRebirths = -1,
-	lastPower = 0,
-	curTarget = nil :: Model?,
-	targetStartT = 0,
-	targetStartHp = 0,
-	targetIsBoss = false,
-	bossBlockedUntil = 0,
-	nextAdvanceAt = 0,
-}
 
 local function getMoveMeta(moveId: string): (number, boolean)
 	if AbilityConfig and AbilityConfig.Get then
