@@ -1811,24 +1811,26 @@ task.spawn(function()
 			local char = getChar()
 			local hand = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
 			if hrp and hand and hand:IsA("BasePart") then
-				equipTool("Punch")
-				local hitAny = false
+				local targets = {}
 				for _, p in ipairs(Players:GetPlayers()) do
 					if p ~= LocalPlayer and p.Character then
 						local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
 						local pHum = p.Character:FindFirstChildOfClass("Humanoid")
 						if pHrp and pHrp:IsA("BasePart") and pHum and pHum.Health > 0 then
 							if (pHrp.Position - hrp.Position).Magnitude <= killAuraRange then
-								hitAny = true
-								if type(firetouchinterest) == "function" then
-									pcall(firetouchinterest, pHrp, hand, 0)
-									pcall(firetouchinterest, pHrp, hand, 1)
-								end
+								table.insert(targets, pHrp)
 							end
 						end
 					end
 				end
-				if hitAny then
+				if #targets > 0 then
+					equipTool("Punch")
+					for _, pHrp in ipairs(targets) do
+						if type(firetouchinterest) == "function" then
+							pcall(firetouchinterest, pHrp, hand, 0)
+							pcall(firetouchinterest, pHrp, hand, 1)
+						end
+					end
 					pcall(function()
 						muscleEvent:FireServer("punch", "rightHand")
 					end)
