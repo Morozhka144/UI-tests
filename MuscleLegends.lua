@@ -169,6 +169,7 @@ local lockPosEnabled = false
 local lockPosCF: CFrame? = nil
 local globalKillFarmEnabled = false
 local hitboxEnabled = false
+local hitboxVisualEnabled = true
 local hitboxSizeVal = 25
 local autoXmasBossEnabled = false
 local serverSpeedVal = 16
@@ -751,6 +752,26 @@ PvpSec:AddToggle({
 	end,
 })
 
+local function clearHitboxVisuals(resetSize: boolean)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
+			if pHrp and pHrp:IsA("BasePart") then
+				local box = pHrp:FindFirstChild("MoroHitboxESP")
+				if box then
+					box:Destroy()
+				end
+				if resetSize then
+					pHrp.Size = Vector3.new(2, 2, 1)
+					pHrp.Transparency = 1
+				else
+					pHrp.Transparency = 1
+				end
+			end
+		end
+	end
+end
+
 PvpSec:AddToggle({
 	Name = "Hitbox Expander (OP Reach)",
 	Description = "Увеличивает хитбокс игроков для ударов с большой дистанции",
@@ -758,15 +779,19 @@ PvpSec:AddToggle({
 	Callback = function(state)
 		hitboxEnabled = state
 		if not state then
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= LocalPlayer and p.Character then
-					local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
-					if pHrp and pHrp:IsA("BasePart") then
-						pHrp.Size = Vector3.new(2, 2, 1)
-						pHrp.Transparency = 1
-					end
-				end
-			end
+			clearHitboxVisuals(true)
+		end
+	end,
+})
+
+PvpSec:AddToggle({
+	Name = "Show Hitbox Visuals",
+	Description = "Отображает рамку и подсветку увеличенных хитбоксов",
+	Default = true,
+	Callback = function(state)
+		hitboxVisualEnabled = state
+		if not state then
+			clearHitboxVisuals(false)
 		end
 	end,
 })
@@ -1792,8 +1817,29 @@ task.spawn(function()
 					local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
 					if pHrp and pHrp:IsA("BasePart") then
 						pHrp.Size = Vector3.new(hitboxSizeVal, hitboxSizeVal, hitboxSizeVal)
-						pHrp.Transparency = 0.75
 						pHrp.CanCollide = false
+						if hitboxVisualEnabled then
+							pHrp.Transparency = 0.78
+							pHrp.Color = Color3.fromRGB(255, 65, 65)
+							pHrp.Material = Enum.Material.ForceField
+							local box = pHrp:FindFirstChild("MoroHitboxESP")
+							if not box then
+								box = Instance.new("SelectionBox")
+								box.Name = "MoroHitboxESP"
+								box.Adornee = pHrp
+								box.Color3 = Color3.fromRGB(255, 65, 65)
+								box.SurfaceColor3 = Color3.fromRGB(255, 65, 65)
+								box.SurfaceTransparency = 0.85
+								box.LineThickness = 0.06
+								box.Parent = pHrp
+							end
+						else
+							pHrp.Transparency = 1
+							local box = pHrp:FindFirstChild("MoroHitboxESP")
+							if box then
+								box:Destroy()
+							end
+						end
 					end
 				end
 			end
@@ -1954,6 +2000,7 @@ end
 
 _G.__MoroMuscleCleanup = function()
 	running = false
+	pcall(clearHitboxVisuals, true)
 	for _, c in ipairs(connections) do
 		pcall(function()
 			c:Disconnect()
