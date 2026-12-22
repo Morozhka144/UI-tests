@@ -77,6 +77,7 @@ local sellPetEvent = rEvents:FindFirstChild("sellPetEvent")
 local evolvePowerUpEvent = rEvents:FindFirstChild("evolvePowerUpEvent")
 local equipPowerUpEvent = LocalPlayer:FindFirstChild("equipPowerUpEvent")
 local ultimatesRemote = rEvents:FindFirstChild("ultimatesRemote")
+local groupRemote = rEvents:FindFirstChild("groupRemote")
 local consumeBoostEvent = rEvents:FindFirstChild("consumeBoostEvent")
 
 local running = true
@@ -176,6 +177,8 @@ local hitboxVisualEnabled = true
 local hitboxSizeVal = 25
 local autoXmasBossEnabled = false
 local autoGingerbreadEnabled = false
+local autoBattleNpcEnabled = false
+local zeroCooldownToolsEnabled = false
 local autoEvolvePowerUpsEnabled = false
 local serverSpeedVal = 16
 local serverSizeVal = 2
@@ -329,6 +332,42 @@ LiftSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoOnMachineEnabled = state
+	end,
+})
+
+LiftSec:AddToggle({
+	Name = "Zero Cooldown Tools (0s)",
+	Description = "Обнуляет repTime и attackTime на всех инструментах для мгновенных ударов и rep",
+	Default = false,
+	Callback = function(state)
+		zeroCooldownToolsEnabled = state
+		local function patchContainer(c: Instance?)
+			if not c then
+				return
+			end
+			for _, t in ipairs(c:GetChildren()) do
+				if t:IsA("Tool") then
+					for _, vn in ipairs({ "repTime", "attackTime" }) do
+						local nv = t:FindFirstChild(vn)
+						if nv and nv:IsA("NumberValue") then
+							if state then
+								if nv:GetAttribute("MoroOrigCD") == nil then
+									nv:SetAttribute("MoroOrigCD", nv.Value)
+								end
+								nv.Value = 0
+							else
+								local orig = nv:GetAttribute("MoroOrigCD")
+								if type(orig) == "number" then
+									nv.Value = orig
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		patchContainer(LocalPlayer:FindFirstChild("Backpack"))
+		patchContainer(getChar())
 	end,
 })
 
@@ -607,6 +646,17 @@ RewSec:AddToggle({
 })
 
 RewSec:AddButton({
+	Name = "Claim Group Reward",
+	Callback = function()
+		if groupRemote then
+			pcall(function()
+				groupRemote:InvokeServer("groupRewards", "claim")
+			end)
+		end
+	end,
+})
+
+RewSec:AddButton({
 	Name = "Redeem All Known Codes",
 	Callback = function()
 		if not codeRemote then
@@ -799,6 +849,15 @@ PvpSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoJoinBrawlEnabled = state
+	end,
+})
+
+PvpSec:AddToggle({
+	Name = "Auto Farm Battle Island NPCs",
+	Description = "Фармит ботов в enemyNPCs (Battle Island)",
+	Default = false,
+	Callback = function(state)
+		autoBattleNpcEnabled = state
 	end,
 })
 
@@ -1027,6 +1086,26 @@ MoveSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		noclipEnabled = state
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Bypass Area Barriers",
+	Description = "Убирает коллизию невидимых барьеров между зонами (boundaryParts)",
+	Default = false,
+	Callback = function(state)
+		local bp = workspace:FindFirstChild("boundaryParts")
+		if bp then
+			for _, part in ipairs(bp:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = not state
+				end
+			end
+		end
+		local lb = workspace:FindFirstChild("legendsBeachBarrierPart")
+		if lb and lb:IsA("BasePart") then
+			lb.CanCollide = not state
+		end
 	end,
 })
 
@@ -2009,6 +2088,34 @@ task.spawn(function()
 							muscleEvent:FireServer("punch", "rightHand")
 						end)
 						break
+					end
+				end
+			end
+		elseif autoBattleNpcEnabled then
+			local enFolder = workspace:FindFirstChild("enemyNPCs")
+			local hrp = getHRP()
+			local char = getChar()
+			local hand = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
+			if enFolder and hrp and hand and hand:IsA("BasePart") then
+				for _, d in ipairs(enFolder:GetDescendants()) do
+					if not running or not autoBattleNpcEnabled then
+						break
+					end
+					if d:IsA("Humanoid") and d.Health > 0 and d.Parent then
+						local nHrp = d.Parent:FindFirstChild("HumanoidRootPart") or d.Parent:FindFirstChildWhichIsA("BasePart")
+						if nHrp and nHrp:IsA("BasePart") then
+							equipTool("Punch")
+							hrp.CFrame = nHrp.CFrame * CFrame.new(0, 0, 3)
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							if type(firetouchinterest) == "function" then
+								pcall(firetouchinterest, nHrp, hand, 0)
+								pcall(firetouchinterest, nHrp, hand, 1)
+							end
+							pcall(function()
+								muscleEvent:FireServer("punch", "rightHand")
+							end)
+							break
+						end
 					end
 				end
 			end
