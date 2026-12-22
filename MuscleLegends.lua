@@ -132,6 +132,7 @@ end
 local autoRepEnabled = false
 local autoRepTool = "Weight"
 local autoRepDelay = 0.05
+local autoRepBurst = 3
 
 local autoPunchEnabled = false
 local autoPunchDelay = 0.08
@@ -157,6 +158,16 @@ local selectedCrystal = "Blue Crystal"
 
 local customSpeedEnabled = false
 local customSpeedVal = 80
+local cframeSpeedEnabled = false
+local cframeSpeedVal = 120
+local flyEnabled = false
+local flySpeedVal = 100
+local lockPosEnabled = false
+local lockPosCF: CFrame? = nil
+local globalKillFarmEnabled = false
+local hitboxEnabled = false
+local hitboxSizeVal = 25
+local autoXmasBossEnabled = false
 local serverSpeedVal = 16
 local serverSizeVal = 2
 local infJumpEnabled = false
@@ -214,6 +225,31 @@ LiftSec:AddSlider({
 	Decimals = 2,
 	Callback = function(v)
 		autoRepDelay = v
+	end,
+})
+
+LiftSec:AddSlider({
+	Name = "Reps Per Tick (OP Burst)",
+	Min = 1,
+	Max = 15,
+	Default = 3,
+	Decimals = 0,
+	Callback = function(v)
+		autoRepBurst = v
+	end,
+})
+
+LiftSec:AddToggle({
+	Name = "OP 1-Click Mega AFK",
+	Description = "Включает сразу Auto Rep + Auto Rock + Auto Rebirth + Chests + Gifts + Quests",
+	Default = false,
+	Callback = function(state)
+		autoRepEnabled = state
+		autoRockEnabled = state
+		autoRebirthEnabled = state
+		autoChestsEnabled = state
+		autoFreeGiftsEnabled = state
+		autoQuestsEnabled = state
 	end,
 })
 
@@ -573,6 +609,46 @@ PvpSec:AddToggle({
 	end,
 })
 
+PvpSec:AddToggle({
+	Name = "Global Kill Farm (TP All Players)",
+	Description = "Телепортируется ко всем уязвимым игрокам на сервере и бьёт их",
+	Default = false,
+	Callback = function(state)
+		globalKillFarmEnabled = state
+	end,
+})
+
+PvpSec:AddToggle({
+	Name = "Hitbox Expander (OP Reach)",
+	Description = "Увеличивает хитбокс игроков для ударов с большой дистанции",
+	Default = false,
+	Callback = function(state)
+		hitboxEnabled = state
+		if not state then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LocalPlayer and p.Character then
+					local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
+					if pHrp and pHrp:IsA("BasePart") then
+						pHrp.Size = Vector3.new(2, 2, 1)
+						pHrp.Transparency = 1
+					end
+				end
+			end
+		end
+	end,
+})
+
+PvpSec:AddSlider({
+	Name = "Hitbox Size",
+	Min = 5,
+	Max = 60,
+	Default = 25,
+	Decimals = 0,
+	Callback = function(v)
+		hitboxSizeVal = v
+	end,
+})
+
 local XmasSec = CombRight:CreateSection({ Name = "Christmas Event", Icon = "snowflake", Collapsible = true })
 
 local bossNames = { "Cookie Crusher", "Frostfang Yeti", "Krampus Warlord", "North Star Titan", "Peppermint Commander" }
@@ -613,6 +689,15 @@ XmasSec:AddButton({
 	end,
 })
 
+XmasSec:AddToggle({
+	Name = "Auto Farm Christmas Bosses",
+	Description = "Автоматически телепортируется к живым Christmas боссам и бьёт их",
+	Default = false,
+	Callback = function(state)
+		autoXmasBossEnabled = state
+	end,
+})
+
 -- ===================================================================== --
 --                           PLAYER & TP TAB                             --
 -- ===================================================================== --
@@ -637,6 +722,60 @@ MoveSec:AddSlider({
 	Decimals = 0,
 	Callback = function(v)
 		customSpeedVal = v
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "CFrame Speedhack (Bypass)",
+	Description = "Двигает персонажа через CFrame — обходит любые ограничения WalkSpeed",
+	Default = false,
+	Callback = function(state)
+		cframeSpeedEnabled = state
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "CFrame Speed",
+	Min = 20,
+	Max = 500,
+	Default = 120,
+	Decimals = 0,
+	Callback = function(v)
+		cframeSpeedVal = v
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Fly (WASD + Space/Ctrl)",
+	Default = false,
+	Callback = function(state)
+		flyEnabled = state
+		local hum = getHum()
+		if hum and not state then
+			hum.PlatformStand = false
+		end
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "Fly Speed",
+	Min = 20,
+	Max = 400,
+	Default = 100,
+	Decimals = 0,
+	Callback = function(v)
+		flySpeedVal = v
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Lock Position (Anti-Knockback)",
+	Description = "Фиксирует позицию персонажа (нельзя оттолкнуть ударами)",
+	Default = false,
+	Callback = function(state)
+		lockPosEnabled = state
+		local hrp = getHRP()
+		lockPosCF = if state and hrp then hrp.CFrame else nil
 	end,
 })
 
@@ -880,9 +1019,14 @@ task.spawn(function()
 	while running do
 		if autoRepEnabled then
 			equipTool(autoRepTool)
-			pcall(function()
-				muscleEvent:FireServer("rep")
-			end)
+			for i = 1, autoRepBurst do
+				if not running or not autoRepEnabled then
+					break
+				end
+				pcall(function()
+					muscleEvent:FireServer("rep")
+				end)
+			end
 			task.wait(autoRepDelay)
 		else
 			task.wait(0.25)
@@ -1231,17 +1375,119 @@ task.spawn(function()
 end)
 
 -- Speed & Jump
-table.insert(connections, RunService.Heartbeat:Connect(function()
+table.insert(connections, RunService.Heartbeat:Connect(function(dt)
 	if not running then
 		return
 	end
-	if customSpeedEnabled then
-		local hum = getHum()
-		if hum and hum.WalkSpeed ~= customSpeedVal then
-			hum.WalkSpeed = customSpeedVal
+	local hrp = getHRP()
+	local hum = getHum()
+	if customSpeedEnabled and hum and hum.WalkSpeed ~= customSpeedVal then
+		hum.WalkSpeed = customSpeedVal
+	end
+	if lockPosEnabled and hrp and lockPosCF then
+		hrp.CFrame = lockPosCF
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	elseif flyEnabled and hrp and hum then
+		hum.PlatformStand = true
+		local cam = workspace.CurrentCamera
+		local dir = Vector3.zero
+		if cam then
+			local look = cam.CFrame.LookVector
+			local right = cam.CFrame.RightVector
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += look end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= look end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += right end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= right end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
 		end
+		if dir.Magnitude > 0 then
+			hrp.CFrame += dir.Unit * (flySpeedVal * dt)
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	elseif cframeSpeedEnabled and hrp and hum and hum.MoveDirection.Magnitude > 0.05 then
+		local mult = if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift) then 2 else 1
+		hrp.CFrame += hum.MoveDirection.Unit * (cframeSpeedVal * mult * dt)
 	end
 end))
+
+-- Global Kill Farm + Christmas Boss Farm + Hitbox Expander
+task.spawn(function()
+	while running do
+		if hitboxEnabled then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LocalPlayer and p.Character then
+					local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
+					if pHrp and pHrp:IsA("BasePart") then
+						pHrp.Size = Vector3.new(hitboxSizeVal, hitboxSizeVal, hitboxSizeVal)
+						pHrp.Transparency = 0.75
+						pHrp.CanCollide = false
+					end
+				end
+			end
+		end
+		if globalKillFarmEnabled then
+			local hrp = getHRP()
+			local char = getChar()
+			local hand = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
+			if hrp and hand and hand:IsA("BasePart") then
+				equipTool("Punch")
+				local nowT = os.clock()
+				for _, p in ipairs(Players:GetPlayers()) do
+					if not running or not globalKillFarmEnabled then
+						break
+					end
+					if p ~= LocalPlayer and p.Character then
+						local prot = tonumber(p.Character:GetAttribute("NewPlayerProtectedUntil")) or 0
+						local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
+						local pHum = p.Character:FindFirstChildOfClass("Humanoid")
+						if prot <= workspace:GetServerTimeNow() and pHrp and pHrp:IsA("BasePart") and pHum and pHum.Health > 0 then
+							hrp.CFrame = pHrp.CFrame * CFrame.new(0, 0, 3)
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							if type(firetouchinterest) == "function" then
+								pcall(firetouchinterest, pHrp, hand, 0)
+								pcall(firetouchinterest, pHrp, hand, 1)
+							end
+							pcall(function()
+								muscleEvent:FireServer("punch", "rightHand")
+							end)
+							task.wait(0.08)
+						end
+					end
+				end
+			end
+		elseif autoXmasBossEnabled then
+			local hrp = getHRP()
+			local char = getChar()
+			local hand = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
+			if hrp and hand and hand:IsA("BasePart") then
+				for _, bName in ipairs(bossNames) do
+					if not running or not autoXmasBossEnabled then
+						break
+					end
+					local boss = workspace:FindFirstChild(bName)
+					local bHum = boss and boss:FindFirstChildOfClass("Humanoid")
+					local bRoot = boss and (boss:FindFirstChild("HumanoidRootPart") or boss:FindFirstChildWhichIsA("BasePart"))
+					if bRoot and bRoot:IsA("BasePart") and (not bHum or bHum.Health > 0) then
+						equipTool("Punch")
+						hrp.CFrame = CFrame.new(bRoot.Position + Vector3.new(0, 4, 6), bRoot.Position)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						if type(firetouchinterest) == "function" then
+							pcall(firetouchinterest, bRoot, hand, 0)
+							pcall(firetouchinterest, bRoot, hand, 1)
+						end
+						pcall(function()
+							muscleEvent:FireServer("punch", "rightHand")
+						end)
+						break
+					end
+				end
+			end
+		end
+		task.wait(0.12)
+	end
+end)
 
 table.insert(connections, RunService.Stepped:Connect(function()
 	if not running or not noclipEnabled then
