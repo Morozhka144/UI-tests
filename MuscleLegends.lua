@@ -74,6 +74,8 @@ local christmasGingerbreadHit = rEvents:FindFirstChild("christmasGingerbreadHit"
 local equipPetEvent = rEvents:FindFirstChild("equipPetEvent")
 local petEvolveEvent = rEvents:FindFirstChild("petEvolveEvent")
 local sellPetEvent = rEvents:FindFirstChild("sellPetEvent")
+local evolvePowerUpEvent = rEvents:FindFirstChild("evolvePowerUpEvent")
+local equipPowerUpEvent = LocalPlayer:FindFirstChild("equipPowerUpEvent")
 local ultimatesRemote = rEvents:FindFirstChild("ultimatesRemote")
 local consumeBoostEvent = rEvents:FindFirstChild("consumeBoostEvent")
 
@@ -172,6 +174,8 @@ local hitboxEnabled = false
 local hitboxVisualEnabled = true
 local hitboxSizeVal = 25
 local autoXmasBossEnabled = false
+local autoGingerbreadEnabled = false
+local autoEvolvePowerUpsEnabled = false
 local serverSpeedVal = 16
 local serverSizeVal = 2
 local infJumpEnabled = false
@@ -688,6 +692,49 @@ PetSec:AddToggle({
 	end,
 })
 
+PetSec:AddButton({
+	Name = "Equip Best Aura / Power-Up",
+	Callback = function()
+		if not equipPowerUpEvent then
+			return
+		end
+		local puf = LocalPlayer:FindFirstChild("powerUpsFolder")
+		if not puf then
+			return
+		end
+		local rarityWeight = { Unique = 5, Epic = 4, Rare = 3, Advanced = 2, Basic = 1 }
+		local bestItem: Instance? = nil
+		local bestScore = -1
+		for _, folder in ipairs(puf:GetChildren()) do
+			local rw = rarityWeight[folder.Name] or 0
+			for _, item in ipairs(folder:GetChildren()) do
+				local lvl = item:FindFirstChild("level")
+				local lv = if lvl and (lvl:IsA("IntValue") or lvl:IsA("NumberValue")) then lvl.Value else 0
+				local sc = rw * 100000 + lv
+				if sc > bestScore then
+					bestScore = sc
+					bestItem = item
+				end
+			end
+		end
+		if bestItem then
+			pcall(function()
+				equipPowerUpEvent:FireServer("equipPowerUp", bestItem)
+			end)
+			Window:Notify({ Title = "Aura", Text = "Экипирована лучшая аура: " .. bestItem.Name, Type = "success" })
+		end
+	end,
+})
+
+PetSec:AddToggle({
+	Name = "Auto Evolve Auras / Power-Ups",
+	Description = "Автоматически эволюционирует ауры через evolvePowerUpEvent",
+	Default = false,
+	Callback = function(state)
+		autoEvolvePowerUpsEnabled = state
+	end,
+})
+
 RewSec:AddButton({
 	Name = "Claim All Chests Now",
 	Callback = function()
@@ -862,6 +909,15 @@ XmasSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoXmasBossEnabled = state
+	end,
+})
+
+XmasSec:AddToggle({
+	Name = "Auto Gingerbread & Keys",
+	Description = "Ищет Gilded Gingerbread (CollectionService), бьёт их и подбирает ключи",
+	Default = false,
+	Callback = function(state)
+		autoGingerbreadEnabled = state
 	end,
 })
 
@@ -1616,6 +1672,21 @@ task.spawn(function()
 				end
 			end
 		end
+		if autoEvolvePowerUpsEnabled and evolvePowerUpEvent then
+			local puf = LocalPlayer:FindFirstChild("powerUpsFolder")
+			if puf then
+				for _, folder in ipairs(puf:GetChildren()) do
+					for _, item in ipairs(folder:GetChildren()) do
+						if not running or not autoEvolvePowerUpsEnabled then
+							break
+						end
+						pcall(function()
+							evolvePowerUpEvent:FireServer("evolvePowerUp", item)
+						end)
+					end
+				end
+			end
+		end
 
 		pcall(function()
 			local ls = LocalPlayer:FindFirstChild("leaderstats")
@@ -1908,6 +1979,46 @@ task.spawn(function()
 			if hum and hrp and hum.MaxHealth > 0 and (hum.Health / hum.MaxHealth) < 0.4 then
 				hrp.CFrame = hrp.CFrame + Vector3.new(0, 120, 0)
 				hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+		if autoGingerbreadEnabled then
+			local cs = game:GetService("CollectionService")
+			local hrp = getHRP()
+			if hrp then
+				for _, keyObj in ipairs(cs:GetTagged("ChristmasHouseKey")) do
+					if not running or not autoGingerbreadEnabled then
+						break
+					end
+					local kp = if keyObj:IsA("BasePart") then keyObj else keyObj:FindFirstChildWhichIsA("BasePart", true)
+					if kp then
+						hrp.CFrame = kp.CFrame + Vector3.new(0, 3, 0)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						local pp = keyObj:FindFirstChildWhichIsA("ProximityPrompt", true)
+						if pp and type(fireproximityprompt) == "function" then
+							pcall(fireproximityprompt, pp)
+						end
+					end
+				end
+				for _, gb in ipairs(cs:GetTagged("ChristmasGingerbread")) do
+					if not running or not autoGingerbreadEnabled then
+						break
+					end
+					local gp = if gb:IsA("BasePart") then gb else gb:FindFirstChildWhichIsA("BasePart", true)
+					if gp and gb:GetAttribute("ChristmasGingerbreadAlive") ~= false then
+						hrp.CFrame = gp.CFrame + Vector3.new(0, 4, 4)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						equipTool("Punch")
+						pcall(function()
+							muscleEvent:FireServer("punch", "rightHand")
+						end)
+						if christmasGingerbreadHit then
+							pcall(function()
+								christmasGingerbreadHit:FireServer(gb)
+							end)
+						end
+						break
+					end
+				end
 			end
 		end
 		task.wait(0.12)
