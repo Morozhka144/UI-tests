@@ -73,6 +73,7 @@ local codeRemote = rEvents:FindFirstChild("codeRemote")
 local christmasGingerbreadHit = rEvents:FindFirstChild("christmasGingerbreadHit")
 local equipPetEvent = rEvents:FindFirstChild("equipPetEvent")
 local petEvolveEvent = rEvents:FindFirstChild("petEvolveEvent")
+local sellPetEvent = rEvents:FindFirstChild("sellPetEvent")
 local ultimatesRemote = rEvents:FindFirstChild("ultimatesRemote")
 local consumeBoostEvent = rEvents:FindFirstChild("consumeBoostEvent")
 
@@ -143,6 +144,7 @@ local selectedRockMode = "Auto: Best Unlocked"
 local autoRockTP = true
 
 local autoRebirthEnabled = false
+local rebirthStopAt = 0
 local skipRebirthAnim = true
 local autoChestsEnabled = false
 local autoFreeGiftsEnabled = false
@@ -176,6 +178,9 @@ local noclipEnabled = false
 local antiAfkEnabled = true
 local autoRejoinEnabled = true
 local autoEvolvePetsEnabled = false
+local autoSellWeakPetsEnabled = false
+local sellPetMaxRarity = "Basic + Advanced"
+local safeEscapeEnabled = false
 local autoUltimatesEnabled = false
 local smartFarmEnabled = false
 local smartFarmMode = "All Stats (Str + Dur + Agi)"
@@ -286,6 +291,17 @@ SmartSec:AddToggle({
 })
 
 local LiftSec = TrainLeft:CreateSection({ Name = "Auto Lift & Punch", Icon = "zap", Collapsible = true })
+
+LiftSec:AddToggle({
+	Name = "Unlock Native Auto-Lift",
+	Description = "Включает встроенный геймпасс AutoLiftEnabled на клиенте бесплатно",
+	Default = false,
+	Callback = function(state)
+		pcall(function()
+			LocalPlayer:SetAttribute("AutoLiftEnabled", state)
+		end)
+	end,
+})
 
 LiftSec:AddToggle({
 	Name = "Auto Workout On Machine",
@@ -436,6 +452,17 @@ RebSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoRebirthEnabled = state
+	end,
+})
+
+RebSec:AddSlider({
+	Name = "Stop Rebirth At (0 = Inf)",
+	Min = 0,
+	Max = 1000,
+	Default = 0,
+	Decimals = 0,
+	Callback = function(v)
+		rebirthStopAt = v
 	end,
 })
 
@@ -633,6 +660,24 @@ PetSec:AddToggle({
 	end,
 })
 
+PetSec:AddDropdown({
+	Name = "Auto Sell Rarity",
+	Options = { "Basic", "Basic + Advanced", "Basic + Advanced + Rare" },
+	Default = "Basic + Advanced",
+	Callback = function(v)
+		sellPetMaxRarity = v
+	end,
+})
+
+PetSec:AddToggle({
+	Name = "Auto Sell Weak Pets",
+	Description = "Авто-продажа слабых петов (не трогает надетых) — инвентарь не забьётся при фарме кристаллов",
+	Default = false,
+	Callback = function(state)
+		autoSellWeakPetsEnabled = state
+	end,
+})
+
 PetSec:AddToggle({
 	Name = "Auto Upgrade Ultimates",
 	Description = "Автоматически качает все ультимейты за Rebirth Tokens",
@@ -734,6 +779,15 @@ PvpSec:AddSlider({
 	Decimals = 0,
 	Callback = function(v)
 		hitboxSizeVal = v
+	end,
+})
+
+PvpSec:AddToggle({
+	Name = "Safe Escape (Low HP < 40%)",
+	Description = "При низком ХП мгновенно уводит вверх от игроков",
+	Default = false,
+	Callback = function(state)
+		safeEscapeEnabled = state
 	end,
 })
 
@@ -1398,9 +1452,14 @@ end)
 task.spawn(function()
 	while running do
 		if autoRebirthEnabled and rebirthRemote then
-			pcall(function()
-				rebirthRemote:InvokeServer("rebirthRequest")
-			end)
+			local ls = LocalPlayer:FindFirstChild("leaderstats")
+			local reb = ls and ls:FindFirstChild("Rebirths")
+			local curReb = if reb and (reb:IsA("IntValue") or reb:IsA("NumberValue")) then reb.Value else 0
+			if rebirthStopAt <= 0 or curReb < rebirthStopAt then
+				pcall(function()
+					rebirthRemote:InvokeServer("rebirthRequest")
+				end)
+			end
 		end
 		if autoChestsEnabled and checkChestRemote then
 			local catalogs = ReplicatedStorage:FindFirstChild("shared") and ReplicatedStorage.shared:FindFirstChild("catalogs")
@@ -1479,6 +1538,41 @@ task.spawn(function()
 						pcall(function()
 							petEvolveEvent:FireServer("evolvePet", pet.Name)
 						end)
+					end
+				end
+			end
+		end
+		if autoSellWeakPetsEnabled and sellPetEvent then
+			local pf = LocalPlayer:FindFirstChild("petsFolder")
+			local ep = LocalPlayer:FindFirstChild("equippedPets")
+			local equippedSet = {}
+			if ep then
+				for _, s in ipairs(ep:GetChildren()) do
+					if s:IsA("ObjectValue") and s.Value then
+						equippedSet[s.Value] = true
+					end
+				end
+			end
+			local sellFolders = { Basic = true }
+			if sellPetMaxRarity == "Basic + Advanced" or sellPetMaxRarity == "Basic + Advanced + Rare" then
+				sellFolders.Advanced = true
+			end
+			if sellPetMaxRarity == "Basic + Advanced + Rare" then
+				sellFolders.Rare = true
+			end
+			if pf then
+				for _, folder in ipairs(pf:GetChildren()) do
+					if sellFolders[folder.Name] then
+						for _, pet in ipairs(folder:GetChildren()) do
+							if not running or not autoSellWeakPetsEnabled then
+								break
+							end
+							if not equippedSet[pet] then
+								pcall(function()
+									sellPetEvent:FireServer("sellPet", pet)
+								end)
+							end
+						end
 					end
 				end
 			end
@@ -1760,6 +1854,14 @@ task.spawn(function()
 						break
 					end
 				end
+			end
+		end
+		if safeEscapeEnabled then
+			local hum = getHum()
+			local hrp = getHRP()
+			if hum and hrp and hum.MaxHealth > 0 and (hum.Health / hum.MaxHealth) < 0.4 then
+				hrp.CFrame = hrp.CFrame + Vector3.new(0, 120, 0)
+				hrp.AssemblyLinearVelocity = Vector3.zero
 			end
 		end
 		task.wait(0.12)
