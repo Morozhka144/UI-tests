@@ -3695,7 +3695,7 @@ task.spawn(function()
 end)
 
 -- Network Pause Fix + Auto Rejoin (из DemonSoul)
-(function()
+task.spawn(function()
 	local CoreGui = game:GetService("CoreGui")
 	local GuiService = game:GetService("GuiService")
 	local TeleportService = game:GetService("TeleportService")
@@ -3754,7 +3754,7 @@ end)
 			end
 		end))
 	end)
-end)()
+end)
 
 local function resolveAfkAreaKey(): string?
 	local modeKey: string? = nil
