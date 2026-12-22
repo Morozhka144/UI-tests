@@ -131,7 +131,6 @@ end
 
 -- State
 local autoRepEnabled = false
-local autoRepTool = "Weight"
 local autoRepDelay = 0.05
 local autoRepBurst = 3
 
@@ -273,18 +272,9 @@ SmartSec:AddToggle({
 
 local LiftSec = TrainLeft:CreateSection({ Name = "Auto Lift & Punch", Icon = "zap", Collapsible = true })
 
-LiftSec:AddDropdown({
-	Name = "Training Tool",
-	Options = { "Weight", "Pushups", "Situps", "Handstands" },
-	Default = "Weight",
-	Callback = function(v)
-		autoRepTool = v
-	end,
-})
-
 LiftSec:AddToggle({
 	Name = "Auto Rep (Strength)",
-	Description = "Экипирует выбранный снаряд и спамит rep через muscleEvent",
+	Description = "Автоматически выбирает лучший снаряд (Weight/Pushups/Situps/Handstands) и спамит rep",
 	Default = false,
 	Callback = function(state)
 		autoRepEnabled = state
@@ -1218,10 +1208,45 @@ task.spawn(function()
 end)
 
 -- Auto Rep Loop
+local function equipBestRepTool()
+	local char = getChar()
+	local bp = LocalPlayer:FindFirstChild("Backpack")
+	local hum = getHum()
+	if not char or not hum then
+		return
+	end
+	local candidates = { "Weight", "Pushups", "Situps", "Handstands" }
+	local bestTool: Tool? = nil
+	local bestScore = -1
+	for _, name in ipairs(candidates) do
+		local t = char:FindFirstChild(name) or (bp and bp:FindFirstChild(name))
+		if t and t:IsA("Tool") then
+			local sg = t:FindFirstChild("strengthGain")
+			local dg = t:FindFirstChild("durabilityGain")
+			local ag = t:FindFirstChild("agilityGain")
+			local score = (if sg and (sg:IsA("IntValue") or sg:IsA("NumberValue")) then sg.Value else 0)
+				+ (if dg and (dg:IsA("IntValue") or dg:IsA("NumberValue")) then dg.Value else 0)
+				+ (if ag and (ag:IsA("IntValue") or ag:IsA("NumberValue")) then ag.Value else 0)
+			if name == "Weight" then
+				score += 0.5
+			end
+			if score > bestScore then
+				bestScore = score
+				bestTool = t
+			end
+		end
+	end
+	if bestTool and bestTool.Parent ~= char then
+		pcall(function()
+			hum:EquipTool(bestTool)
+		end)
+	end
+end
+
 task.spawn(function()
 	while running do
 		if autoRepEnabled then
-			equipTool(autoRepTool)
+			equipBestRepTool()
 			for i = 1, autoRepBurst do
 				if not running or not autoRepEnabled then
 					break
