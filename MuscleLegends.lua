@@ -131,6 +131,7 @@ end
 
 -- State
 local autoRepEnabled = false
+local autoOnMachineEnabled = false
 local autoRepDelay = 0.05
 local autoRepBurst = 3
 
@@ -281,6 +282,15 @@ SmartSec:AddToggle({
 })
 
 local LiftSec = TrainLeft:CreateSection({ Name = "Auto Lift & Punch", Icon = "zap", Collapsible = true })
+
+LiftSec:AddToggle({
+	Name = "Auto Workout On Machine",
+	Description = "Сам качается (спамит rep / бежит на дорожке), когда ты садишься на любой тренажёр",
+	Default = false,
+	Callback = function(state)
+		autoOnMachineEnabled = state
+	end,
+})
 
 LiftSec:AddToggle({
 	Name = "Auto Rep (Strength)",
@@ -1266,6 +1276,31 @@ task.spawn(function()
 				end)
 			end
 			task.wait(autoRepDelay)
+		elseif autoOnMachineEnabled then
+			local char = getChar()
+			local hum = getHum()
+			local machVal = LocalPlayer:FindFirstChild("machineInUse")
+			local treadVal = LocalPlayer:FindFirstChild("treadmillInUse")
+			local onMachine = (machVal and machVal:IsA("ObjectValue") and machVal.Value ~= nil)
+				or (hum and hum.SeatPart ~= nil)
+				or (char and char:GetAttribute("MachineStandingMount") == true)
+			local onTreadmill = treadVal and treadVal:IsA("ObjectValue") and treadVal.Value ~= nil
+			if onMachine then
+				for i = 1, autoRepBurst do
+					if not running or not autoOnMachineEnabled then
+						break
+					end
+					pcall(function()
+						muscleEvent:FireServer("rep")
+					end)
+				end
+				task.wait(autoRepDelay)
+			elseif onTreadmill and hum then
+				hum:Move(Vector3.new(0, 0, -1), true)
+				task.wait(0.1)
+			else
+				task.wait(0.2)
+			end
 		else
 			task.wait(0.25)
 		end
