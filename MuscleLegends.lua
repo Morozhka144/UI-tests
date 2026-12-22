@@ -155,6 +155,7 @@ local autoSpinWheelEnabled = false
 local autoTreadmillEnabled = false
 local autoBestMachineEnabled = false
 local killAuraEnabled = false
+local killAuraHasTargets = false
 local killAuraRange = 25
 local autoJoinBrawlEnabled = false
 
@@ -1405,14 +1406,18 @@ end
 task.spawn(function()
 	while running do
 		if autoRepEnabled then
-			equipBestRepTool()
-			for i = 1, autoRepBurst do
-				if not running or not autoRepEnabled then
-					break
+			local char = getChar()
+			local punchingNow = (autoPunchEnabled or autoRockEnabled or killAuraHasTargets) and char and char:FindFirstChild("Punch")
+			if not punchingNow then
+				equipBestRepTool()
+				for i = 1, autoRepBurst do
+					if not running or not autoRepEnabled then
+						break
+					end
+					pcall(function()
+						muscleEvent:FireServer("rep")
+					end)
 				end
-				pcall(function()
-					muscleEvent:FireServer("rep")
-				end)
 			end
 			task.wait(autoRepDelay)
 		elseif autoOnMachineEnabled then
@@ -1824,6 +1829,7 @@ task.spawn(function()
 					end
 				end
 				if #targets > 0 then
+					killAuraHasTargets = true
 					equipTool("Punch")
 					for _, pHrp in ipairs(targets) do
 						if type(firetouchinterest) == "function" then
@@ -1834,10 +1840,15 @@ task.spawn(function()
 					pcall(function()
 						muscleEvent:FireServer("punch", "rightHand")
 					end)
+				else
+					killAuraHasTargets = false
 				end
+			else
+				killAuraHasTargets = false
 			end
 			task.wait(0.12)
 		else
+			killAuraHasTargets = false
 			task.wait(0.3)
 		end
 	end
