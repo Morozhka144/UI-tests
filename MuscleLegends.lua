@@ -74,6 +74,7 @@ local christmasGingerbreadHit = rEvents:FindFirstChild("christmasGingerbreadHit"
 local equipPetEvent = rEvents:FindFirstChild("equipPetEvent")
 local petEvolveEvent = rEvents:FindFirstChild("petEvolveEvent")
 local ultimatesRemote = rEvents:FindFirstChild("ultimatesRemote")
+local consumeBoostEvent = rEvents:FindFirstChild("consumeBoostEvent")
 
 local running = true
 local connections: { RBXScriptConnection } = {}
@@ -176,6 +177,11 @@ local antiAfkEnabled = true
 local autoRejoinEnabled = true
 local autoEvolvePetsEnabled = false
 local autoUltimatesEnabled = false
+local smartFarmEnabled = false
+local smartFarmMode = "All Stats (Str + Dur + Agi)"
+local smartPhaseSec = 15
+local autoConsumablesEnabled = false
+local autoBestPetsLoopEnabled = false
 
 -- Window
 local Window = Library:CreateWindow({
@@ -196,6 +202,74 @@ local PlayerTab = Window:CreateTab({ Name = "Player & TP", Icon = "compass" })
 -- ===================================================================== --
 local TrainLeft = MainTab:Column("left")
 local TrainRight = MainTab:Column("right")
+
+local SmartSec = TrainLeft:CreateSection({ Name = "Smart Auto Stat Farm", Icon = "cpu", Collapsible = true })
+local lblSmartStatus = SmartSec:AddLabel({ Text = "Status: Idle" })
+
+SmartSec:AddDropdown({
+	Name = "Smart Farm Mode",
+	Options = {
+		"All Stats (Str + Dur + Agi)",
+		"Strength + Durability (Rock + Rep)",
+		"Strength Only (Best Machine/Weight)",
+		"Durability Only (Best Rock)",
+		"Agility Only (Best Treadmill)",
+	},
+	Default = "All Stats (Str + Dur + Agi)",
+	Callback = function(v)
+		smartFarmMode = v
+	end,
+})
+
+SmartSec:AddSlider({
+	Name = "Phase Duration (sec)",
+	Min = 5,
+	Max = 60,
+	Default = 15,
+	Decimals = 0,
+	Callback = function(v)
+		smartPhaseSec = v
+	end,
+})
+
+SmartSec:AddToggle({
+	Name = "Smart Stat Farm (1-Click)",
+	Description = "Автоматически переключается между качкой, камнем и беговой дорожкой + подбирает лучшие станки",
+	Default = false,
+	Callback = function(state)
+		smartFarmEnabled = state
+		if not state then
+			autoRepEnabled = false
+			autoRockEnabled = false
+			autoTreadmillEnabled = false
+			autoBestMachineEnabled = false
+			if machineInteractRemote then
+				pcall(function()
+					machineInteractRemote:InvokeServer("leaveMachine")
+				end)
+			end
+			lblSmartStatus:SetText("Status: Idle")
+		end
+	end,
+})
+
+SmartSec:AddToggle({
+	Name = "Auto Use Boosts / Protein",
+	Description = "Автоматически ест бусты и протеин из consumablesFolder",
+	Default = false,
+	Callback = function(state)
+		autoConsumablesEnabled = state
+	end,
+})
+
+SmartSec:AddToggle({
+	Name = "Auto Equip Best Pets (15s)",
+	Description = "Периодически надевает лучших питомцев автоматически",
+	Default = false,
+	Callback = function(state)
+		autoBestPetsLoopEnabled = state
+	end,
+})
 
 local LiftSec = TrainLeft:CreateSection({ Name = "Auto Lift & Punch", Icon = "zap", Collapsible = true })
 
@@ -1012,6 +1086,135 @@ end
 -- ===================================================================== --
 pcall(function()
 	LocalPlayer:SetAttribute("SkipRebirthAnimation", skipRebirthAnim)
+end)
+
+-- Smart Stat Farm Supervisor + Auto Consumables + Auto Best Pets
+task.spawn(function()
+	local lastPetEquip = 0
+	local lastConsume = 0
+	local phaseIdx = 1
+	local phaseStart = os.clock()
+
+	local function equipBestPetsQuiet()
+		if not equipPetEvent then
+			return
+		end
+		local pf = LocalPlayer:FindFirstChild("petsFolder")
+		local ep = LocalPlayer:FindFirstChild("equippedPets")
+		if not pf or not ep then
+			return
+		end
+		local rarityWeight = { Exclusive = 6, Unique = 5, Epic = 4, Rare = 3, Advanced = 2, Basic = 1 }
+		local allPets = {}
+		for _, folder in ipairs(pf:GetChildren()) do
+			local rw = rarityWeight[folder.Name] or 0
+			for _, pet in ipairs(folder:GetChildren()) do
+				local lvl = pet:FindFirstChild("level")
+				local lv = if lvl and (lvl:IsA("IntValue") or lvl:IsA("NumberValue")) then lvl.Value else 0
+				table.insert(allPets, { pet = pet, score = rw * 100000 + lv })
+			end
+		end
+		if #allPets == 0 then
+			return
+		end
+		table.sort(allPets, function(a, b)
+			return a.score > b.score
+		end)
+		for _, slot in ipairs(ep:GetChildren()) do
+			if slot:IsA("ObjectValue") and slot.Value then
+				pcall(function()
+					equipPetEvent:FireServer("unequipPet", slot.Value)
+				end)
+			end
+		end
+		task.wait(0.1)
+		local slots = #ep:GetChildren()
+		for i = 1, math.min(slots, #allPets) do
+			pcall(function()
+				equipPetEvent:FireServer("equipPet", allPets[i].pet)
+			end)
+		end
+	end
+
+	while running do
+		local nowT = os.clock()
+		if autoBestPetsLoopEnabled and nowT - lastPetEquip >= 15 then
+			lastPetEquip = nowT
+			pcall(equipBestPetsQuiet)
+		end
+		if autoConsumablesEnabled and consumeBoostEvent and nowT - lastConsume >= 5 then
+			lastConsume = nowT
+			local cf = LocalPlayer:FindFirstChild("consumablesFolder")
+			if cf then
+				for _, item in ipairs(cf:GetChildren()) do
+					if item:IsA("StringValue") then
+						pcall(function()
+							consumeBoostEvent:FireServer(item.Name)
+						end)
+						break
+					end
+				end
+			end
+		end
+
+		if smartFarmEnabled then
+			if smartFarmMode == "All Stats (Str + Dur + Agi)" then
+				if nowT - phaseStart >= smartPhaseSec then
+					phaseIdx = (phaseIdx % 3) + 1
+					phaseStart = nowT
+					if machineInteractRemote then
+						pcall(function()
+							machineInteractRemote:InvokeServer("leaveMachine")
+						end)
+					end
+				end
+				if phaseIdx == 1 then
+					autoRepEnabled = true
+					autoBestMachineEnabled = true
+					autoRockEnabled = false
+					autoTreadmillEnabled = false
+					lblSmartStatus:SetText("Status: Strength (Machine + Rep)")
+				elseif phaseIdx == 2 then
+					autoRepEnabled = false
+					autoBestMachineEnabled = false
+					autoRockEnabled = true
+					autoTreadmillEnabled = false
+					lblSmartStatus:SetText("Status: Durability (Best Rock)")
+				else
+					autoRepEnabled = false
+					autoBestMachineEnabled = false
+					autoRockEnabled = false
+					autoTreadmillEnabled = true
+					lblSmartStatus:SetText("Status: Agility (Best Treadmill)")
+				end
+			elseif smartFarmMode == "Strength + Durability (Rock + Rep)" then
+				autoRepEnabled = true
+				autoRockEnabled = true
+				autoBestMachineEnabled = false
+				autoTreadmillEnabled = false
+				lblSmartStatus:SetText("Status: Combo (Best Rock + Rep)")
+			elseif smartFarmMode == "Strength Only (Best Machine/Weight)" then
+				autoRepEnabled = true
+				autoBestMachineEnabled = true
+				autoRockEnabled = false
+				autoTreadmillEnabled = false
+				lblSmartStatus:SetText("Status: Strength (Machine + Rep)")
+			elseif smartFarmMode == "Durability Only (Best Rock)" then
+				autoRepEnabled = false
+				autoBestMachineEnabled = false
+				autoRockEnabled = true
+				autoTreadmillEnabled = false
+				lblSmartStatus:SetText("Status: Durability (Best Rock)")
+			elseif smartFarmMode == "Agility Only (Best Treadmill)" then
+				autoRepEnabled = false
+				autoBestMachineEnabled = false
+				autoRockEnabled = false
+				autoTreadmillEnabled = true
+				lblSmartStatus:SetText("Status: Agility (Best Treadmill)")
+			end
+		end
+		task.wait(0.4)
+	end
 end)
 
 -- Auto Rep Loop
