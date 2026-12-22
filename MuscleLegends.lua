@@ -192,10 +192,14 @@ local Window = Library:CreateWindow({
 	ToggleKey = Enum.KeyCode.RightShift,
 })
 
+Window:AddTabLabel("Main")
 local MainTab = Window:CreateTab({ Name = "Training", Icon = "dumbbell" })
 local EventTab = Window:CreateTab({ Name = "Crystals & Chests", Icon = "gem" })
 local CombatTab = Window:CreateTab({ Name = "Combat & Event", Icon = "swords" })
 local PlayerTab = Window:CreateTab({ Name = "Player & TP", Icon = "compass" })
+Window:AddTabLabel("Library")
+Window:AddConfigsTab()
+Window:AddSettingsTab()
 
 -- ===================================================================== --
 --                              TRAINING TAB                             --
