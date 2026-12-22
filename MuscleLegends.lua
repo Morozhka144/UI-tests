@@ -203,7 +203,17 @@ local TrainLeft = MainTab:Column("left")
 local TrainRight = MainTab:Column("right")
 
 local SmartSec = TrainLeft:CreateSection({ Name = "Smart Auto Stat Farm", Icon = "cpu", Collapsible = true })
-local lblSmartStatus = SmartSec:AddLabel({ Text = "Status: Idle" })
+local lblSmartStatus = SmartSec:AddLabel("Status: Idle")
+local function setLabelText(lbl: any, txt: string)
+	if not lbl then
+		return
+	end
+	if type(lbl.Set) == "function" then
+		pcall(lbl.Set, txt)
+	elseif type(lbl.SetText) == "function" then
+		pcall(lbl.SetText, lbl, txt)
+	end
+end
 
 SmartSec:AddDropdown({
 	Name = "Smart Farm Mode",
@@ -247,7 +257,7 @@ SmartSec:AddToggle({
 					machineInteractRemote:InvokeServer("leaveMachine")
 				end)
 			end
-			lblSmartStatus:SetText("Status: Idle")
+			setLabelText(lblSmartStatus, "Status: Idle")
 		end
 	end,
 })
@@ -439,11 +449,11 @@ RebSec:AddButton({
 })
 
 local StatsSec = TrainRight:CreateSection({ Name = "Live Stats", Icon = "bar-chart-2", Collapsible = true })
-local lblStrength = StatsSec:AddLabel({ Text = "Strength: ..." })
-local lblDurability = StatsSec:AddLabel({ Text = "Durability: ..." })
-local lblAgility = StatsSec:AddLabel({ Text = "Agility: ..." })
-local lblRebirths = StatsSec:AddLabel({ Text = "Rebirths: ..." })
-local lblGems = StatsSec:AddLabel({ Text = "Gems: ..." })
+local lblStrength = StatsSec:AddLabel("Strength: ...")
+local lblDurability = StatsSec:AddLabel("Durability: ...")
+local lblAgility = StatsSec:AddLabel("Agility: ...")
+local lblRebirths = StatsSec:AddLabel("Rebirths: ...")
+local lblGems = StatsSec:AddLabel("Gems: ...")
 
 -- ===================================================================== --
 --                          CRYSTALS & CHESTS TAB                        --
@@ -1163,44 +1173,44 @@ task.spawn(function()
 					autoBestMachineEnabled = true
 					autoRockEnabled = false
 					autoTreadmillEnabled = false
-					lblSmartStatus:SetText("Status: Strength (Machine + Rep)")
+					setLabelText(lblSmartStatus, "Status: Strength (Machine + Rep)")
 				elseif phaseIdx == 2 then
 					autoRepEnabled = false
 					autoBestMachineEnabled = false
 					autoRockEnabled = true
 					autoTreadmillEnabled = false
-					lblSmartStatus:SetText("Status: Durability (Best Rock)")
+					setLabelText(lblSmartStatus, "Status: Durability (Best Rock)")
 				else
 					autoRepEnabled = false
 					autoBestMachineEnabled = false
 					autoRockEnabled = false
 					autoTreadmillEnabled = true
-					lblSmartStatus:SetText("Status: Agility (Best Treadmill)")
+					setLabelText(lblSmartStatus, "Status: Agility (Best Treadmill)")
 				end
 			elseif smartFarmMode == "Strength + Durability (Rock + Rep)" then
 				autoRepEnabled = true
 				autoRockEnabled = true
 				autoBestMachineEnabled = false
 				autoTreadmillEnabled = false
-				lblSmartStatus:SetText("Status: Combo (Best Rock + Rep)")
+				setLabelText(lblSmartStatus, "Status: Combo (Best Rock + Rep)")
 			elseif smartFarmMode == "Strength Only (Best Machine/Weight)" then
 				autoRepEnabled = true
 				autoBestMachineEnabled = true
 				autoRockEnabled = false
 				autoTreadmillEnabled = false
-				lblSmartStatus:SetText("Status: Strength (Machine + Rep)")
+				setLabelText(lblSmartStatus, "Status: Strength (Machine + Rep)")
 			elseif smartFarmMode == "Durability Only (Best Rock)" then
 				autoRepEnabled = false
 				autoBestMachineEnabled = false
 				autoRockEnabled = true
 				autoTreadmillEnabled = false
-				lblSmartStatus:SetText("Status: Durability (Best Rock)")
+				setLabelText(lblSmartStatus, "Status: Durability (Best Rock)")
 			elseif smartFarmMode == "Agility Only (Best Treadmill)" then
 				autoRepEnabled = false
 				autoBestMachineEnabled = false
 				autoRockEnabled = false
 				autoTreadmillEnabled = true
-				lblSmartStatus:SetText("Status: Agility (Best Treadmill)")
+				setLabelText(lblSmartStatus, "Status: Agility (Best Treadmill)")
 			end
 		end
 		task.wait(0.4)
@@ -1456,11 +1466,11 @@ task.spawn(function()
 			local dur = LocalPlayer:FindFirstChild("Durability")
 			local agi = LocalPlayer:FindFirstChild("Agility")
 			local gems = LocalPlayer:FindFirstChild("Gems")
-			lblStrength:SetText("Strength: " .. (if str then formatShort(str.Value) else "0"))
-			lblDurability:SetText("Durability: " .. (if dur then formatShort(dur.Value) else "0"))
-			lblAgility:SetText("Agility: " .. (if agi then formatShort(agi.Value) else "0"))
-			lblRebirths:SetText("Rebirths: " .. (if reb then tostring(reb.Value) else "0"))
-			lblGems:SetText("Gems: " .. (if gems then formatShort(gems.Value) else "0"))
+			setLabelText(lblStrength, "Strength: " .. (if str then formatShort(str.Value) else "0"))
+			setLabelText(lblDurability, "Durability: " .. (if dur then formatShort(dur.Value) else "0"))
+			setLabelText(lblAgility, "Agility: " .. (if agi then formatShort(agi.Value) else "0"))
+			setLabelText(lblRebirths, "Rebirths: " .. (if reb then tostring(reb.Value) else "0"))
+			setLabelText(lblGems, "Gems: " .. (if gems then formatShort(gems.Value) else "0"))
 		end)
 
 		task.wait(0.8)
