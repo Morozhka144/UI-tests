@@ -66,6 +66,11 @@ local checkChestRemote = rEvents:FindFirstChild("checkChestRemote")
 local freeGiftClaimRemote = rEvents:FindFirstChild("freeGiftClaimRemote")
 local changeSpeedSizeRemote = rEvents:FindFirstChild("changeSpeedSizeRemote")
 local machineInteractRemote = rEvents:FindFirstChild("machineInteractRemote")
+local openFortuneWheelRemote = rEvents:FindFirstChild("openFortuneWheelRemote")
+local brawlEvent = rEvents:FindFirstChild("brawlEvent")
+local questsEvent = rEvents:FindFirstChild("questsEvent")
+local codeRemote = rEvents:FindFirstChild("codeRemote")
+local christmasGingerbreadHit = rEvents:FindFirstChild("christmasGingerbreadHit")
 
 local running = true
 local connections: { RBXScriptConnection } = {}
@@ -136,12 +141,21 @@ local autoRebirthEnabled = false
 local skipRebirthAnim = true
 local autoChestsEnabled = false
 local autoFreeGiftsEnabled = false
+local autoQuestsEnabled = false
+local autoSpinWheelEnabled = false
+local autoTreadmillEnabled = false
+local autoBestMachineEnabled = false
+local killAuraEnabled = false
+local killAuraRange = 25
+local autoJoinBrawlEnabled = false
 
 local autoCrystalEnabled = false
 local selectedCrystal = "Blue Crystal"
 
 local customSpeedEnabled = false
 local customSpeedVal = 80
+local serverSpeedVal = 16
+local serverSizeVal = 2
 local infJumpEnabled = false
 local antiAfkEnabled = true
 local autoRejoinEnabled = true
@@ -157,6 +171,7 @@ local Window = Library:CreateWindow({
 
 local MainTab = Window:CreateTab({ Name = "Training", Icon = "dumbbell" })
 local EventTab = Window:CreateTab({ Name = "Crystals & Chests", Icon = "gem" })
+local CombatTab = Window:CreateTab({ Name = "Combat & Event", Icon = "swords" })
 local PlayerTab = Window:CreateTab({ Name = "Player & TP", Icon = "compass" })
 
 -- ===================================================================== --
@@ -255,6 +270,31 @@ RockSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoRockEnabled = state
+	end,
+})
+
+local MachSec = TrainLeft:CreateSection({ Name = "Treadmill & Machines", Icon = "activity", Collapsible = true })
+
+MachSec:AddToggle({
+	Name = "Auto Best Treadmill (Agility)",
+	Description = "Тепает на лучшую доступную беговую дорожку и бежит",
+	Default = false,
+	Callback = function(state)
+		autoTreadmillEnabled = state
+	end,
+})
+
+MachSec:AddToggle({
+	Name = "Auto Best Machine (Strength)",
+	Description = "Садится на лучший доступный тренажёр и качает rep",
+	Default = false,
+	Callback = function(state)
+		autoBestMachineEnabled = state
+		if not state and machineInteractRemote then
+			pcall(function()
+				machineInteractRemote:InvokeServer("leaveMachine")
+			end)
+		end
 	end,
 })
 
@@ -374,6 +414,42 @@ RewSec:AddToggle({
 	end,
 })
 
+RewSec:AddToggle({
+	Name = "Auto Claim Quests",
+	Description = "Автоматически собирает выполненные квесты",
+	Default = false,
+	Callback = function(state)
+		autoQuestsEnabled = state
+	end,
+})
+
+RewSec:AddToggle({
+	Name = "Auto Spin Fortune Wheel",
+	Description = "Крутит колесо фортуны при наличии спинов",
+	Default = false,
+	Callback = function(state)
+		autoSpinWheelEnabled = state
+	end,
+})
+
+RewSec:AddButton({
+	Name = "Redeem All Known Codes",
+	Callback = function()
+		if not codeRemote then
+			return
+		end
+		local codes = { "SECRET", "musclestorm50", "epicreward500", "megalift500", "spacegems50", "frostgems10", "speedy50", "skyagility50", "supermuscle100", "superpunch100", "launch250", "millionwarriors" }
+		task.spawn(function()
+			for _, c in ipairs(codes) do
+				pcall(function()
+					codeRemote:InvokeServer(c)
+				end)
+			end
+			Window:Notify({ Title = "Codes", Text = "Все известные коды проверены!", Type = "success" })
+		end)
+	end,
+})
+
 RewSec:AddButton({
 	Name = "Claim All Chests Now",
 	Callback = function()
@@ -388,6 +464,83 @@ RewSec:AddButton({
 					checkChestRemote:InvokeServer(c.Name)
 				end)
 			end
+		end
+	end,
+})
+
+-- ===================================================================== --
+--                          COMBAT & EVENT TAB                           --
+-- ===================================================================== --
+local CombLeft = CombatTab:Column("left")
+local CombRight = CombatTab:Column("right")
+
+local PvpSec = CombLeft:CreateSection({ Name = "Kill Aura & Brawl", Icon = "swords", Collapsible = true })
+
+PvpSec:AddToggle({
+	Name = "Kill Aura (Punch Players)",
+	Description = "Бьёт игроков рядом через Punch + firetouchinterest",
+	Default = false,
+	Callback = function(state)
+		killAuraEnabled = state
+	end,
+})
+
+PvpSec:AddSlider({
+	Name = "Kill Aura Range",
+	Min = 10,
+	Max = 80,
+	Default = 25,
+	Decimals = 0,
+	Callback = function(v)
+		killAuraRange = v
+	end,
+})
+
+PvpSec:AddToggle({
+	Name = "Auto Join Brawl",
+	Description = "Автоматически заходит в Brawl",
+	Default = false,
+	Callback = function(state)
+		autoJoinBrawlEnabled = state
+	end,
+})
+
+local XmasSec = CombRight:CreateSection({ Name = "Christmas Event", Icon = "snowflake", Collapsible = true })
+
+local bossNames = { "Cookie Crusher", "Frostfang Yeti", "Krampus Warlord", "North Star Titan", "Peppermint Commander" }
+local selectedBoss = bossNames[1]
+XmasSec:AddDropdown({
+	Name = "Christmas Boss",
+	Options = bossNames,
+	Default = selectedBoss,
+	Callback = function(v)
+		selectedBoss = v
+	end,
+})
+
+XmasSec:AddButton({
+	Name = "TP to Selected Boss",
+	Callback = function()
+		local hrp = getHRP()
+		local boss = workspace:FindFirstChild(selectedBoss)
+		if hrp and boss then
+			local pivot = boss:GetPivot()
+			hrp.CFrame = pivot + Vector3.new(0, 5, 10)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		else
+			Window:Notify({ Title = "Boss", Text = "Босс не найден в Workspace", Type = "warning" })
+		end
+	end,
+})
+
+XmasSec:AddButton({
+	Name = "TP to Christmas Gym",
+	Callback = function()
+		local hrp = getHRP()
+		local cg = workspace:FindFirstChild("ChristmasGym")
+		if hrp and cg then
+			hrp.CFrame = cg:GetPivot() + Vector3.new(0, 6, 0)
+			hrp.AssemblyLinearVelocity = Vector3.zero
 		end
 	end,
 })
@@ -442,6 +595,50 @@ MoveSec:AddToggle({
 	Default = true,
 	Callback = function(state)
 		autoRejoinEnabled = state
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "Server Speed (Remote)",
+	Min = 16,
+	Max = 500,
+	Default = 16,
+	Decimals = 0,
+	Callback = function(v)
+		serverSpeedVal = v
+	end,
+})
+
+MoveSec:AddButton({
+	Name = "Apply Server Speed",
+	Callback = function()
+		if changeSpeedSizeRemote then
+			pcall(function()
+				changeSpeedSizeRemote:InvokeServer("changeSpeed", serverSpeedVal)
+			end)
+		end
+	end,
+})
+
+MoveSec:AddSlider({
+	Name = "Server Size (Remote)",
+	Min = 1,
+	Max = 100,
+	Default = 2,
+	Decimals = 0,
+	Callback = function(v)
+		serverSizeVal = v
+	end,
+})
+
+MoveSec:AddButton({
+	Name = "Apply Server Size",
+	Callback = function()
+		if changeSpeedSizeRemote then
+			pcall(function()
+				changeSpeedSizeRemote:InvokeServer("changeSize", serverSizeVal)
+			end)
+		end
 	end,
 })
 
@@ -638,6 +835,43 @@ task.spawn(function()
 				openCrystalRemote:InvokeServer("openCrystal", selectedCrystal)
 			end)
 		end
+		if autoQuestsEnabled and questsEvent then
+			local qFolder = LocalPlayer:FindFirstChild("Quests")
+			if qFolder then
+				for _, cat in ipairs(qFolder:GetChildren()) do
+					for _, q in ipairs(cat:GetChildren()) do
+						local reqs = q:FindFirstChild("requirements")
+						if reqs then
+							local done = true
+							for _, r in ipairs(reqs:GetChildren()) do
+								local cur = r:GetAttribute("Progress") or r:GetAttribute("Current")
+								if r:IsA("IntValue") or r:IsA("NumberValue") then
+									if type(cur) == "number" and cur < r.Value then
+										done = false
+										break
+									end
+								end
+							end
+							if done then
+								pcall(function()
+									questsEvent:FireServer("collectQuest", q)
+								end)
+							end
+						end
+					end
+				end
+			end
+		end
+		if autoSpinWheelEnabled and openFortuneWheelRemote then
+			pcall(function()
+				openFortuneWheelRemote:InvokeServer("openFortuneWheel", "Normal")
+			end)
+		end
+		if autoJoinBrawlEnabled and brawlEvent then
+			pcall(function()
+				brawlEvent:FireServer("joinBrawl")
+			end)
+		end
 
 		pcall(function()
 			local ls = LocalPlayer:FindFirstChild("leaderstats")
@@ -654,6 +888,141 @@ task.spawn(function()
 		end)
 
 		task.wait(0.8)
+	end
+end)
+
+-- Auto Best Treadmill Loop
+task.spawn(function()
+	while running do
+		if autoTreadmillEnabled then
+			local hrp = getHRP()
+			local hum = getHum()
+			local agiVal = LocalPlayer:FindFirstChild("Agility")
+			local myAgi = if agiVal and agiVal:IsA("NumberValue") then agiVal.Value else 0
+			local treads = workspace:FindFirstChild("Treadmills")
+			if hrp and hum and treads then
+				local bestPart: BasePart? = nil
+				local bestPayout = -1
+				for _, t in ipairs(treads:GetChildren()) do
+					local req = t:FindFirstChild("requirements")
+					local reqAgi = req and req:FindFirstChild("Agility")
+					local reqV = if reqAgi and (reqAgi:IsA("IntValue") or reqAgi:IsA("NumberValue")) then reqAgi.Value else 0
+					if reqV <= myAgi then
+						local pay = t:FindFirstChild("agilityAmount")
+						local payV = if pay and (pay:IsA("IntValue") or pay:IsA("NumberValue")) then pay.Value else 0
+						if payV >= bestPayout then
+							local tp = t:FindFirstChild("treadmillPart") or t:FindFirstChildWhichIsA("BasePart")
+							if tp and tp:IsA("BasePart") then
+								bestPayout = payV
+								bestPart = tp
+							end
+						end
+					end
+				end
+				if bestPart then
+					if (hrp.Position - bestPart.Position).Magnitude > 12 then
+						hrp.CFrame = bestPart.CFrame + Vector3.new(0, 3.5, 0)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+					hum:Move(Vector3.new(0, 0, -1), true)
+				end
+			end
+			task.wait(0.15)
+		else
+			task.wait(0.35)
+		end
+	end
+end)
+
+-- Auto Best Machine Loop
+task.spawn(function()
+	while running do
+		if autoBestMachineEnabled and machineInteractRemote then
+			local mf = workspace:FindFirstChild("machinesFolder")
+			local hrp = getHRP()
+			local ls = LocalPlayer:FindFirstChild("leaderstats")
+			local strVal = ls and ls:FindFirstChild("Strength")
+			local myStr = if strVal and (strVal:IsA("IntValue") or strVal:IsA("NumberValue")) then strVal.Value else 0
+			if mf and hrp then
+				local machInUse = LocalPlayer:FindFirstChild("machineInUse")
+				local curMach = machInUse and machInUse:IsA("ObjectValue") and machInUse.Value
+				if not curMach then
+					local bestSeat: BasePart? = nil
+					local bestPay = -1
+					for _, m in ipairs(mf:GetChildren()) do
+						if not m:FindFirstChild("neededDurability") then
+							local req = m:FindFirstChild("requirements")
+							local reqStr = req and req:FindFirstChild("Strength")
+							local reqV = if reqStr and (reqStr:IsA("IntValue") or reqStr:IsA("NumberValue")) then reqStr.Value else 0
+							if reqV <= myStr then
+								local sg = m:FindFirstChild("strengthGain")
+								local dg = m:FindFirstChild("durabilityGain")
+								local pay = (if sg and (sg:IsA("IntValue") or sg:IsA("NumberValue")) then sg.Value else 0)
+									+ (if dg and (dg:IsA("IntValue") or dg:IsA("NumberValue")) then dg.Value else 0)
+								if pay >= bestPay then
+									local seat = m:FindFirstChild("interactStep") or m:FindFirstChildWhichIsA("Seat", true)
+									if seat and seat:IsA("BasePart") then
+										bestPay = pay
+										bestSeat = seat
+									end
+								end
+							end
+						end
+					end
+					if bestSeat then
+						hrp.CFrame = bestSeat.CFrame + Vector3.new(0, 3, 0)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						pcall(function()
+							machineInteractRemote:InvokeServer("useMachine", bestSeat)
+						end)
+					end
+				end
+				pcall(function()
+					muscleEvent:FireServer("rep")
+				end)
+			end
+			task.wait(0.1)
+		else
+			task.wait(0.35)
+		end
+	end
+end)
+
+-- Kill Aura Loop
+task.spawn(function()
+	while running do
+		if killAuraEnabled then
+			local hrp = getHRP()
+			local char = getChar()
+			local hand = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
+			if hrp and hand and hand:IsA("BasePart") then
+				equipTool("Punch")
+				local hitAny = false
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LocalPlayer and p.Character then
+						local pHrp = p.Character:FindFirstChild("HumanoidRootPart")
+						local pHum = p.Character:FindFirstChildOfClass("Humanoid")
+						if pHrp and pHrp:IsA("BasePart") and pHum and pHum.Health > 0 then
+							if (pHrp.Position - hrp.Position).Magnitude <= killAuraRange then
+								hitAny = true
+								if type(firetouchinterest) == "function" then
+									pcall(firetouchinterest, pHrp, hand, 0)
+									pcall(firetouchinterest, pHrp, hand, 1)
+								end
+							end
+						end
+					end
+				end
+				if hitAny then
+					pcall(function()
+						muscleEvent:FireServer("punch", "rightHand")
+					end)
+				end
+			end
+			task.wait(0.12)
+		else
+			task.wait(0.3)
+		end
 	end
 end)
 
