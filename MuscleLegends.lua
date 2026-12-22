@@ -182,6 +182,7 @@ local zeroCooldownToolsEnabled = false
 local autoEvolvePowerUpsEnabled = false
 local serverSpeedVal = 16
 local serverSizeVal = 2
+local keepSizeOneEnabled = false
 local infJumpEnabled = false
 local noclipEnabled = false
 local antiAfkEnabled = true
@@ -1187,6 +1188,20 @@ MoveSec:AddSlider({
 	end,
 })
 
+MoveSec:AddToggle({
+	Name = "Keep Size = 1",
+	Description = "Удерживает размер персонажа на 1 (через серверный changeSize и локальный Scale)",
+	Default = false,
+	Callback = function(state)
+		keepSizeOneEnabled = state
+		if state and changeSpeedSizeRemote then
+			pcall(function()
+				changeSpeedSizeRemote:InvokeServer("changeSize", 1)
+			end)
+		end
+	end,
+})
+
 MoveSec:AddButton({
 	Name = "Apply Server Size",
 	Callback = function()
@@ -1696,6 +1711,11 @@ task.spawn(function()
 				openFortuneWheelRemote:InvokeServer("openFortuneWheel", "Fortune Wheel")
 			end)
 		end
+		if keepSizeOneEnabled and changeSpeedSizeRemote then
+			pcall(function()
+				changeSpeedSizeRemote:InvokeServer("changeSize", 1)
+			end)
+		end
 		if autoJoinBrawlEnabled and brawlEvent then
 			pcall(function()
 				brawlEvent:FireServer("joinBrawl")
@@ -1969,6 +1989,14 @@ table.insert(connections, RunService.Heartbeat:Connect(function(dt)
 	local hum = getHum()
 	if customSpeedEnabled and hum and hum.WalkSpeed ~= customSpeedVal then
 		hum.WalkSpeed = customSpeedVal
+	end
+	if keepSizeOneEnabled and hum then
+		for _, sn in ipairs({ "BodyHeightScale", "BodyWidthScale", "BodyDepthScale", "HeadScale" }) do
+			local sv = hum:FindFirstChild(sn)
+			if sv and sv:IsA("NumberValue") and math.abs(sv.Value - 1) > 0.01 then
+				sv.Value = 1
+			end
+		end
 	end
 	if lockPosEnabled and hrp and lockPosCF then
 		hrp.CFrame = lockPosCF
