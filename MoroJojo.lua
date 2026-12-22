@@ -3694,6 +3694,68 @@ task.spawn(function()
 	end
 end)
 
+-- Network Pause Fix + Auto Rejoin (из DemonSoul)
+(function()
+	local CoreGui = game:GetService("CoreGui")
+	local GuiService = game:GetService("GuiService")
+	local TeleportService = game:GetService("TeleportService")
+
+	local function destroyNetworkPause()
+		pcall(function()
+			local robloxGui = CoreGui:FindFirstChild("RobloxGui")
+			if robloxGui then
+				local netPause = robloxGui:FindFirstChild("CoreScripts/NetworkPause")
+				if netPause then
+					netPause:Destroy()
+				end
+			end
+		end)
+	end
+
+	task.spawn(function()
+		destroyNetworkPause()
+		table.insert(extraConnections, CoreGui.ChildAdded:Connect(function(child)
+			if running and child.Name == "RobloxGui" then
+				task.wait(0.1)
+				destroyNetworkPause()
+			end
+		end))
+	end)
+
+	local currentPlace = game.PlaceId
+	local currentServer = game.JobId
+	local reconnecting = false
+
+	local function reconnect()
+		if reconnecting or not running or not (antiIdleBypass or afkFarmEnabled) then
+			return
+		end
+		reconnecting = true
+		pcall(function()
+			TeleportService:TeleportToPlaceInstance(currentPlace, currentServer, LocalPlayer)
+		end)
+		task.wait(10)
+		if running then
+			pcall(function()
+				TeleportService:Teleport(currentPlace, LocalPlayer)
+			end)
+		end
+	end
+
+	pcall(function()
+		table.insert(extraConnections, GuiService.ErrorMessageChanged:Connect(function()
+			if not running or not (antiIdleBypass or afkFarmEnabled) then
+				return
+			end
+			local errorMsg = GuiService:GetErrorMessage()
+			if errorMsg and errorMsg ~= "" then
+				task.wait(5)
+				reconnect()
+			end
+		end))
+	end)
+end)()
+
 local function resolveAfkAreaKey(): string?
 	local modeKey: string? = nil
 	if afkZoneName == "Auto: Last Unlocked" then
