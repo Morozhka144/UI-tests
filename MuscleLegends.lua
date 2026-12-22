@@ -71,6 +71,9 @@ local brawlEvent = rEvents:FindFirstChild("brawlEvent")
 local questsEvent = rEvents:FindFirstChild("questsEvent")
 local codeRemote = rEvents:FindFirstChild("codeRemote")
 local christmasGingerbreadHit = rEvents:FindFirstChild("christmasGingerbreadHit")
+local equipPetEvent = rEvents:FindFirstChild("equipPetEvent")
+local petEvolveEvent = rEvents:FindFirstChild("petEvolveEvent")
+local ultimatesRemote = rEvents:FindFirstChild("ultimatesRemote")
 
 local running = true
 local connections: { RBXScriptConnection } = {}
@@ -157,8 +160,11 @@ local customSpeedVal = 80
 local serverSpeedVal = 16
 local serverSizeVal = 2
 local infJumpEnabled = false
+local noclipEnabled = false
 local antiAfkEnabled = true
 local autoRejoinEnabled = true
+local autoEvolvePetsEnabled = false
+local autoUltimatesEnabled = false
 
 -- Window
 local Window = Library:CreateWindow({
@@ -450,6 +456,68 @@ RewSec:AddButton({
 	end,
 })
 
+local PetSec = EvLeft:CreateSection({ Name = "Pets & Ultimates", Icon = "star", Collapsible = true })
+
+PetSec:AddButton({
+	Name = "Equip Best Pets",
+	Callback = function()
+		if not equipPetEvent then
+			return
+		end
+		local pf = LocalPlayer:FindFirstChild("petsFolder")
+		local ep = LocalPlayer:FindFirstChild("equippedPets")
+		if not pf or not ep then
+			return
+		end
+		local rarityWeight = { Exclusive = 6, Unique = 5, Epic = 4, Rare = 3, Advanced = 2, Basic = 1 }
+		local allPets = {}
+		for _, folder in ipairs(pf:GetChildren()) do
+			local rw = rarityWeight[folder.Name] or 0
+			for _, pet in ipairs(folder:GetChildren()) do
+				local lvl = pet:FindFirstChild("level")
+				local lv = if lvl and (lvl:IsA("IntValue") or lvl:IsA("NumberValue")) then lvl.Value else 0
+				table.insert(allPets, { pet = pet, score = rw * 100000 + lv })
+			end
+		end
+		table.sort(allPets, function(a, b)
+			return a.score > b.score
+		end)
+		for _, slot in ipairs(ep:GetChildren()) do
+			if slot:IsA("ObjectValue") and slot.Value then
+				pcall(function()
+					equipPetEvent:FireServer("unequipPet", slot.Value)
+				end)
+			end
+		end
+		task.wait(0.15)
+		local slots = #ep:GetChildren()
+		for i = 1, math.min(slots, #allPets) do
+			pcall(function()
+				equipPetEvent:FireServer("equipPet", allPets[i].pet)
+			end)
+		end
+		Window:Notify({ Title = "Pets", Text = "Экипированы лучшие питомцы!", Type = "success" })
+	end,
+})
+
+PetSec:AddToggle({
+	Name = "Auto Evolve Pets",
+	Description = "Автоматически эволюционирует питомцев через petEvolveEvent",
+	Default = false,
+	Callback = function(state)
+		autoEvolvePetsEnabled = state
+	end,
+})
+
+PetSec:AddToggle({
+	Name = "Auto Upgrade Ultimates",
+	Description = "Автоматически качает все ультимейты за Rebirth Tokens",
+	Default = false,
+	Callback = function(state)
+		autoUltimatesEnabled = state
+	end,
+})
+
 RewSec:AddButton({
 	Name = "Claim All Chests Now",
 	Callback = function()
@@ -581,6 +649,41 @@ MoveSec:AddToggle({
 })
 
 MoveSec:AddToggle({
+	Name = "Noclip",
+	Default = false,
+	Callback = function(state)
+		noclipEnabled = state
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Hide Stat Popups",
+	Description = "Отключает всплывающие уведомления статов (ShowPopups = false)",
+	Default = false,
+	Callback = function(state)
+		pcall(function()
+			LocalPlayer:SetAttribute("ShowPopups", not state)
+		end)
+	end,
+})
+
+MoveSec:AddToggle({
+	Name = "Low Details (FPS Boost)",
+	Description = "Убирает тени, партиклы, трейлы и лучи",
+	Default = false,
+	Callback = function(state)
+		pcall(function()
+			game:GetService("Lighting").GlobalShadows = not state
+		end)
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+				obj.Enabled = not state
+			end
+		end
+	end,
+})
+
+MoveSec:AddToggle({
 	Name = "Anti-AFK + NetworkPause Fix",
 	Description = "Блокирует кик за АФК и убирает CoreScripts/NetworkPause",
 	Default = true,
@@ -692,6 +795,78 @@ TpSec:AddButton({
 		end
 	end,
 })
+
+do
+	local PlrSec = PlRight:CreateSection({ Name = "Players (TP / Spectate)", Icon = "users", Collapsible = true })
+	local targetPlrName = ""
+	local function getPlrNames(): { string }
+		local list = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer then
+				table.insert(list, p.Name)
+			end
+		end
+		table.sort(list)
+		if #list == 0 then
+			table.insert(list, "(no other players)")
+		end
+		return list
+	end
+	local initialPlrs = getPlrNames()
+	targetPlrName = initialPlrs[1] or ""
+	local plrDrop = PlrSec:AddDropdown({
+		Name = "Target Player",
+		Options = initialPlrs,
+		Default = targetPlrName,
+		Callback = function(v)
+			targetPlrName = v
+		end,
+	})
+	PlrSec:AddButton({
+		Name = "Refresh Players",
+		Callback = function()
+			local list = getPlrNames()
+			targetPlrName = list[1] or ""
+			if plrDrop and type(plrDrop.SetOptions) == "function" then
+				plrDrop:SetOptions(list)
+			end
+		end,
+	})
+	PlrSec:AddButton({
+		Name = "TP to Player",
+		Callback = function()
+			local p = Players:FindFirstChild(targetPlrName)
+			local pHrp = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local hrp = getHRP()
+			if hrp and pHrp and pHrp:IsA("BasePart") then
+				hrp.CFrame = pHrp.CFrame + Vector3.new(0, 3, 3)
+				hrp.AssemblyLinearVelocity = Vector3.zero
+			end
+		end,
+	})
+	PlrSec:AddToggle({
+		Name = "Spectate Player",
+		Default = false,
+		Callback = function(state)
+			local cam = workspace.CurrentCamera
+			if not cam then
+				return
+			end
+			if state then
+				local p = Players:FindFirstChild(targetPlrName)
+				local pHum = p and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+				if pHum then
+					cam.CameraSubject = pHum
+				end
+			else
+				local hum = getHum()
+				if hum then
+					cam.CameraSubject = hum
+				end
+			end
+		end,
+	})
+end
 
 -- ===================================================================== --
 --                                 LOOPS                                 --
@@ -872,6 +1047,35 @@ task.spawn(function()
 				brawlEvent:FireServer("joinBrawl")
 			end)
 		end
+		if autoEvolvePetsEnabled and petEvolveEvent then
+			local pf = LocalPlayer:FindFirstChild("petsFolder")
+			if pf then
+				for _, folder in ipairs(pf:GetChildren()) do
+					for _, pet in ipairs(folder:GetChildren()) do
+						if not running or not autoEvolvePetsEnabled then
+							break
+						end
+						pcall(function()
+							petEvolveEvent:FireServer("evolvePet", pet.Name)
+						end)
+					end
+				end
+			end
+		end
+		if autoUltimatesEnabled and ultimatesRemote then
+			local catalogs = ReplicatedStorage:FindFirstChild("shared") and ReplicatedStorage.shared:FindFirstChild("catalogs")
+			local uf = catalogs and catalogs:FindFirstChild("gameUltimatesFolder")
+			if uf then
+				for _, u in ipairs(uf:GetChildren()) do
+					if not running or not autoUltimatesEnabled then
+						break
+					end
+					pcall(function()
+						ultimatesRemote:InvokeServer("upgradeUltimate", u.Name)
+					end)
+				end
+			end
+		end
 
 		pcall(function()
 			local ls = LocalPlayer:FindFirstChild("leaderstats")
@@ -1035,6 +1239,20 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
 		local hum = getHum()
 		if hum and hum.WalkSpeed ~= customSpeedVal then
 			hum.WalkSpeed = customSpeedVal
+		end
+	end
+end))
+
+table.insert(connections, RunService.Stepped:Connect(function()
+	if not running or not noclipEnabled then
+		return
+	end
+	local char = getChar()
+	if char then
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") and p.CanCollide then
+				p.CanCollide = false
+			end
 		end
 	end
 end))
