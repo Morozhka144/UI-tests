@@ -205,7 +205,7 @@ local Window = Library:CreateWindow({
 
 Window:AddTabLabel("Main")
 local MainTab = Window:CreateTab({ Name = "Training", Icon = "dumbbell" })
-local EventTab = Window:CreateTab({ Name = "Crystals & Chests", Icon = "gem" })
+local EventTab = Window:CreateTab({ Name = "Farm & Pets", Icon = "gem" })
 local CombatTab = Window:CreateTab({ Name = "Combat & Event", Icon = "swords" })
 local PlayerTab = Window:CreateTab({ Name = "Player & TP", Icon = "compass" })
 Window:AddTabLabel("Library")
@@ -275,6 +275,20 @@ SmartSec:AddToggle({
 			end
 			setLabelText(lblSmartStatus, "Status: Idle")
 		end
+	end,
+})
+
+SmartSec:AddToggle({
+	Name = "OP 1-Click Mega AFK",
+	Description = "Включает сразу Auto Rep + Auto Rock + Auto Rebirth + Chests + Gifts + Quests",
+	Default = false,
+	Callback = function(state)
+		autoRepEnabled = state
+		autoRockEnabled = state
+		autoRebirthEnabled = state
+		autoChestsEnabled = state
+		autoFreeGiftsEnabled = state
+		autoQuestsEnabled = state
 	end,
 })
 
@@ -350,20 +364,6 @@ LiftSec:AddSlider({
 })
 
 LiftSec:AddToggle({
-	Name = "OP 1-Click Mega AFK",
-	Description = "Включает сразу Auto Rep + Auto Rock + Auto Rebirth + Chests + Gifts + Quests",
-	Default = false,
-	Callback = function(state)
-		autoRepEnabled = state
-		autoRockEnabled = state
-		autoRebirthEnabled = state
-		autoChestsEnabled = state
-		autoFreeGiftsEnabled = state
-		autoQuestsEnabled = state
-	end,
-})
-
-LiftSec:AddToggle({
 	Name = "Auto Punch (Fast)",
 	Description = "Быстрые удары кулаком (muscleEvent punch)",
 	Default = false,
@@ -383,7 +383,7 @@ LiftSec:AddSlider({
 	end,
 })
 
-local RockSec = TrainLeft:CreateSection({ Name = "Auto Rock (Durability)", Icon = "shield", Collapsible = true })
+local RockSec = TrainRight:CreateSection({ Name = "Auto Rock (Durability)", Icon = "shield", Collapsible = true })
 
 local rockOptions = {
 	"Auto: Best Unlocked",
@@ -425,7 +425,7 @@ RockSec:AddToggle({
 	end,
 })
 
-local MachSec = TrainLeft:CreateSection({ Name = "Treadmill & Machines", Icon = "activity", Collapsible = true })
+local MachSec = TrainRight:CreateSection({ Name = "Treadmill & Machines", Icon = "activity", Collapsible = true })
 
 MachSec:AddToggle({
 	Name = "Auto Best Treadmill (Agility)",
@@ -443,6 +443,17 @@ MachSec:AddToggle({
 	Callback = function(state)
 		autoBestMachineEnabled = state
 		if not state and machineInteractRemote then
+			pcall(function()
+				machineInteractRemote:InvokeServer("leaveMachine")
+			end)
+		end
+	end,
+})
+
+MachSec:AddButton({
+	Name = "Leave Current Machine",
+	Callback = function()
+		if machineInteractRemote then
 			pcall(function()
 				machineInteractRemote:InvokeServer("leaveMachine")
 			end)
@@ -1148,17 +1159,6 @@ if #tpNames > 0 then
 	})
 end
 
-TpSec:AddButton({
-	Name = "Leave Current Machine",
-	Callback = function()
-		if machineInteractRemote then
-			pcall(function()
-				machineInteractRemote:InvokeServer("leaveMachine")
-			end)
-		end
-	end,
-})
-
 do
 	local PlrSec = PlRight:CreateSection({ Name = "Players (TP / Spectate)", Icon = "users", Collapsible = true })
 	local targetPlrName = ""
@@ -1468,7 +1468,7 @@ task.spawn(function()
 	end
 end)
 
--- Auto Rock Loop
+-- Auto Rock Loop (StreamingEnabled-safe via GetPivot + RequestStreamAroundAsync)
 local function findTargetRock(): (Model?, BasePart?)
 	local mf = workspace:FindFirstChild("machinesFolder")
 	if not mf then
@@ -1490,13 +1490,11 @@ local function findTargetRock(): (Model?, BasePart?)
 				else (m.Name == selectedRockMode and reqDur <= myDur)
 			if match then
 				local rp = m:FindFirstChild("Rock") or m:FindFirstChildWhichIsA("BasePart")
-				if rp and rp:IsA("BasePart") then
-					bestModel = m :: Model
-					bestPart = rp
-					bestDur = reqDur
-					if selectedRockMode ~= "Auto: Best Unlocked" then
-						break
-					end
+				bestModel = m :: Model
+				bestPart = if rp and rp:IsA("BasePart") then rp else nil
+				bestDur = reqDur
+				if selectedRockMode ~= "Auto: Best Unlocked" then
+					break
 				end
 			end
 		end
@@ -1507,24 +1505,35 @@ end
 task.spawn(function()
 	while running do
 		if autoRockEnabled then
-			local _, rockPart = findTargetRock()
+			local rockModel, rockPart = findTargetRock()
 			local hrp = getHRP()
-			if rockPart and hrp then
-				if autoRockTP and (hrp.Position - rockPart.Position).Magnitude > 14 then
-					hrp.CFrame = CFrame.new(rockPart.Position + Vector3.new(0, 3, 6), rockPart.Position)
+			if rockModel and hrp then
+				local targetPos = if rockPart then rockPart.Position else rockModel:GetPivot().Position
+				if autoRockTP and (hrp.Position - targetPos).Magnitude > 14 then
+					hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 6), targetPos)
 					hrp.AssemblyLinearVelocity = Vector3.zero
+					if not rockPart then
+						pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, targetPos)
+						task.wait(0.15)
+						local rp = rockModel:FindFirstChild("Rock") or rockModel:FindFirstChildWhichIsA("BasePart")
+						if rp and rp:IsA("BasePart") then
+							rockPart = rp
+						end
+					end
 				end
-				local punchTool = equipTool("Punch")
-				local char = getChar()
-				local handPart = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
-				if type(firetouchinterest) == "function" and handPart and handPart:IsA("BasePart") then
-					pcall(firetouchinterest, rockPart, handPart, 0)
-					pcall(firetouchinterest, rockPart, handPart, 1)
-				end
-				if punchTool then
-					pcall(function()
-						muscleEvent:FireServer("punch", "rightHand")
-					end)
+				if rockPart then
+					local punchTool = equipTool("Punch")
+					local char = getChar()
+					local handPart = (char and (char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand"))) or hrp
+					if type(firetouchinterest) == "function" and handPart and handPart:IsA("BasePart") then
+						pcall(firetouchinterest, rockPart, handPart, 0)
+						pcall(firetouchinterest, rockPart, handPart, 1)
+					end
+					if punchTool then
+						pcall(function()
+							muscleEvent:FireServer("punch", "rightHand")
+						end)
+					end
 				end
 			end
 			task.wait(0.12)
@@ -1585,9 +1594,9 @@ task.spawn(function()
 						if reqs then
 							local done = true
 							for _, r in ipairs(reqs:GetChildren()) do
-								local cur = r:GetAttribute("Progress") or r:GetAttribute("Current")
 								if r:IsA("IntValue") or r:IsA("NumberValue") then
-									if type(cur) == "number" and cur < r.Value then
+									local prog = r:FindFirstChild("progress")
+									if prog and (prog:IsA("IntValue") or prog:IsA("NumberValue")) and prog.Value < r.Value then
 										done = false
 										break
 									end
@@ -1605,7 +1614,7 @@ task.spawn(function()
 		end
 		if autoSpinWheelEnabled and openFortuneWheelRemote then
 			pcall(function()
-				openFortuneWheelRemote:InvokeServer("openFortuneWheel", "Normal")
+				openFortuneWheelRemote:InvokeServer("openFortuneWheel", "Fortune Wheel")
 			end)
 		end
 		if autoJoinBrawlEnabled and brawlEvent then
@@ -1711,7 +1720,7 @@ task.spawn(function()
 	end
 end)
 
--- Auto Best Treadmill Loop
+-- Auto Best Treadmill Loop (StreamingEnabled-safe)
 task.spawn(function()
 	while running do
 		if autoTreadmillEnabled then
@@ -1721,6 +1730,7 @@ task.spawn(function()
 			local myAgi = if agiVal and agiVal:IsA("NumberValue") then agiVal.Value else 0
 			local treads = workspace:FindFirstChild("Treadmills")
 			if hrp and hum and treads then
+				local bestModel: Model? = nil
 				local bestPart: BasePart? = nil
 				local bestPayout = -1
 				for _, t in ipairs(treads:GetChildren()) do
@@ -1732,17 +1742,21 @@ task.spawn(function()
 						local payV = if pay and (pay:IsA("IntValue") or pay:IsA("NumberValue")) then pay.Value else 0
 						if payV >= bestPayout then
 							local tp = t:FindFirstChild("treadmillPart") or t:FindFirstChildWhichIsA("BasePart")
-							if tp and tp:IsA("BasePart") then
-								bestPayout = payV
-								bestPart = tp
-							end
+							bestPayout = payV
+							bestModel = t :: Model
+							bestPart = if tp and tp:IsA("BasePart") then tp else nil
 						end
 					end
 				end
-				if bestPart then
-					if (hrp.Position - bestPart.Position).Magnitude > 12 then
-						hrp.CFrame = bestPart.CFrame + Vector3.new(0, 3.5, 0)
+				if bestModel then
+					local targetPos = if bestPart then bestPart.Position else bestModel:GetPivot().Position
+					if (hrp.Position - targetPos).Magnitude > 12 then
+						hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3.5, 0))
 						hrp.AssemblyLinearVelocity = Vector3.zero
+						if not bestPart then
+							pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, targetPos)
+							task.wait(0.15)
+						end
 					end
 					hum:Move(Vector3.new(0, 0, -1), true)
 				end
@@ -1754,7 +1768,7 @@ task.spawn(function()
 	end
 end)
 
--- Auto Best Machine Loop
+-- Auto Best Machine Loop (StreamingEnabled-safe)
 task.spawn(function()
 	while running do
 		if autoBestMachineEnabled and machineInteractRemote then
@@ -1767,6 +1781,7 @@ task.spawn(function()
 				local machInUse = LocalPlayer:FindFirstChild("machineInUse")
 				local curMach = machInUse and machInUse:IsA("ObjectValue") and machInUse.Value
 				if not curMach then
+					local bestModel: Model? = nil
 					local bestSeat: BasePart? = nil
 					local bestPay = -1
 					for _, m in ipairs(mf:GetChildren()) do
@@ -1781,20 +1796,32 @@ task.spawn(function()
 									+ (if dg and (dg:IsA("IntValue") or dg:IsA("NumberValue")) then dg.Value else 0)
 								if pay >= bestPay then
 									local seat = m:FindFirstChild("interactStep") or m:FindFirstChildWhichIsA("Seat", true)
-									if seat and seat:IsA("BasePart") then
-										bestPay = pay
-										bestSeat = seat
-									end
+									bestPay = pay
+									bestModel = m :: Model
+									bestSeat = if seat and seat:IsA("BasePart") then seat else nil
 								end
 							end
 						end
 					end
-					if bestSeat then
-						hrp.CFrame = bestSeat.CFrame + Vector3.new(0, 3, 0)
-						hrp.AssemblyLinearVelocity = Vector3.zero
-						pcall(function()
-							machineInteractRemote:InvokeServer("useMachine", bestSeat)
-						end)
+					if bestModel then
+						local targetPos = if bestSeat then bestSeat.Position else bestModel:GetPivot().Position
+						if (hrp.Position - targetPos).Magnitude > 14 then
+							hrp.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))
+							hrp.AssemblyLinearVelocity = Vector3.zero
+						end
+						if not bestSeat then
+							pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, targetPos)
+							task.wait(0.15)
+							local s = bestModel:FindFirstChild("interactStep") or bestModel:FindFirstChildWhichIsA("Seat", true)
+							if s and s:IsA("BasePart") then
+								bestSeat = s
+							end
+						end
+						if bestSeat then
+							pcall(function()
+								machineInteractRemote:InvokeServer("useMachine", bestSeat)
+							end)
+						end
 					end
 				end
 				pcall(function()
