@@ -70,6 +70,14 @@ local UpgradeDefinitions = nil
 pcall(function()
 	UpgradeDefinitions = require(ReplicatedStorage.Shared.UpgradeDefinitions)
 end)
+local CreatureDefinitions = nil
+pcall(function()
+	CreatureDefinitions = require(ReplicatedStorage.Shared.CreatureDefinitions)
+end)
+local FoodMagnet = nil
+pcall(function()
+	FoodMagnet = require(ReplicatedStorage.Shared.FoodMagnet)
+end)
 
 local running = true
 local connections: { RBXScriptConnection } = {}
@@ -150,12 +158,42 @@ local FarmRight = FarmTab:Column("right")
 
 local FoodSec = FarmLeft:CreateSection({ Name = "Food & Growth", Icon = "magnet", Collapsible = true })
 
+local foodMagnetOrig = nil
+local function applyFoodMagnet(enabled: boolean)
+	if not FoodMagnet then
+		return
+	end
+	if not foodMagnetOrig then
+		foodMagnetOrig = {
+			Range = FoodMagnet.Range,
+			EatReach = FoodMagnet.EatReach,
+			MaxDrift = FoodMagnet.MaxDrift,
+			FastSpeed = FoodMagnet.FastSpeed,
+			SlowSpeed = FoodMagnet.SlowSpeed,
+		}
+	end
+	if enabled then
+		FoodMagnet.Range = foodMagnetRange
+		FoodMagnet.EatReach = math.max(25, foodMagnetRange * 0.25)
+		FoodMagnet.MaxDrift = foodMagnetRange
+		FoodMagnet.FastSpeed = 500
+		FoodMagnet.SlowSpeed = 300
+	else
+		FoodMagnet.Range = foodMagnetOrig.Range
+		FoodMagnet.EatReach = foodMagnetOrig.EatReach
+		FoodMagnet.MaxDrift = foodMagnetOrig.MaxDrift
+		FoodMagnet.FastSpeed = foodMagnetOrig.FastSpeed
+		FoodMagnet.SlowSpeed = foodMagnetOrig.SlowSpeed
+	end
+end
+
 FoodSec:AddToggle({
-	Name = "Food Magnet (BulkMove)",
-	Description = "Притягивает всю еду (Workspace.Food) в радиусе прямо к пасти",
+	Name = "Food Magnet (Real)",
+	Description = "Модифицирует FoodMagnet — сама игра притягивает всю еду в радиусе к пасти",
 	Default = false,
 	Callback = function(state)
 		foodMagnetEnabled = state
+		applyFoodMagnet(state)
 	end,
 })
 
@@ -167,6 +205,9 @@ FoodSec:AddSlider({
 	Decimals = 0,
 	Callback = function(v)
 		foodMagnetRange = v
+		if foodMagnetEnabled then
+			applyFoodMagnet(true)
+		end
 	end,
 })
 
@@ -298,12 +339,40 @@ local MoveRight = MoveTab:Column("right")
 
 local SpeedSec = MoveLeft:CreateSection({ Name = "Speed & Stamina", Icon = "zap", Collapsible = true })
 
+local origBurstDrain: { [string]: { drain: number, regen: number } } = {}
+local function applyInfStamina(enabled: boolean)
+	if not CreatureDefinitions or type(CreatureDefinitions.Get) ~= "function" then
+		return
+	end
+	local char = getChar()
+	local spId = (char and char:GetAttribute("SpeciesId")) or LocalPlayer:GetAttribute("FormId")
+	if type(spId) == "string" then
+		local ok, def = pcall(CreatureDefinitions.Get, spId)
+		if ok and type(def) == "table" and type(def.movement) == "table" then
+			if not origBurstDrain[spId] then
+				origBurstDrain[spId] = {
+					drain = def.movement.burstDrain,
+					regen = def.movement.staminaRegen,
+				}
+			end
+			if enabled then
+				def.movement.burstDrain = 0
+				def.movement.staminaRegen = 500
+			else
+				def.movement.burstDrain = origBurstDrain[spId].drain
+				def.movement.staminaRegen = origBurstDrain[spId].regen
+			end
+		end
+	end
+end
+
 SpeedSec:AddToggle({
 	Name = "Infinite Stamina",
-	Description = "Удерживает Stamina = MaxStamina",
+	Description = "Обнуляет расход стамины (burstDrain = 0) в CreatureDefinitions для SwimController",
 	Default = false,
 	Callback = function(state)
 		infStaminaEnabled = state
+		applyInfStamina(state)
 	end,
 })
 
@@ -399,53 +468,41 @@ local function getNearestCreature(maxRange: number): (Model?, BasePart?)
 	return bestModel, bestPart
 end
 
--- Food Magnet & Auto TP Food
+-- Auto Farm Food (TP): waits until food is actually eaten before moving to next
 task.spawn(function()
 	while running do
 		local root = getRoot()
 		local foodFolder = workspace:FindFirstChild("Food")
-		if root and foodFolder and (foodMagnetEnabled or autoTpFoodEnabled) then
-			if foodMagnetEnabled then
-				local parts = {}
-				local cfs = {}
-				local targetCF = root.CFrame + root.CFrame.LookVector * 2
-				for _, f in ipairs(foodFolder:GetChildren()) do
-					if f:IsA("BasePart") and (f.Position - root.Position).Magnitude <= foodMagnetRange then
-						table.insert(parts, f)
-						table.insert(cfs, targetCF)
-						if type(firetouchinterest) == "function" then
-							pcall(firetouchinterest, f, root, 0)
-							pcall(firetouchinterest, f, root, 1)
-						end
-						if #parts >= 60 then
-							break
-						end
+		if root and foodFolder and autoTpFoodEnabled then
+			local bestF: BasePart? = nil
+			local bestD = 999999
+			for _, f in ipairs(foodFolder:GetChildren()) do
+				if f:IsA("BasePart") then
+					local d = (f.Position - root.Position).Magnitude
+					if d < bestD then
+						bestD = d
+						bestF = f
 					end
 				end
-				if #parts > 0 then
-					pcall(function()
-						workspace:BulkMoveTo(parts, cfs, Enum.BulkMoveMode.FireCFrameChanged)
-					end)
-				end
 			end
-			if autoTpFoodEnabled then
-				local bestF: BasePart? = nil
-				local bestD = 999999
-				for _, f in ipairs(foodFolder:GetChildren()) do
-					if f:IsA("BasePart") then
-						local d = (f.Position - root.Position).Magnitude
-						if d < bestD then
-							bestD = d
-							bestF = f
-						end
+			if bestF and bestF.Parent then
+				local deadline = os.clock() + 0.35
+				while running and autoTpFoodEnabled and bestF.Parent and os.clock() < deadline do
+					local r = getRoot()
+					if not r then
+						break
 					end
+					r.CFrame = CFrame.new(bestF.Position)
+					r.AssemblyLinearVelocity = Vector3.zero
+					if type(firetouchinterest) == "function" then
+						pcall(firetouchinterest, bestF, r, 0)
+						pcall(firetouchinterest, bestF, r, 1)
+					end
+					task.wait(0.05)
 				end
-				if bestF then
-					root.CFrame = bestF.CFrame
-					root.AssemblyLinearVelocity = Vector3.zero
-				end
+			else
+				task.wait(0.1)
 			end
-			task.wait(0.08)
 		else
 			task.wait(0.25)
 		end
@@ -574,11 +631,8 @@ table.insert(connections, RunService.Heartbeat:Connect(function(dt)
 	local char = getChar()
 	local root = getRoot()
 	local hum = getHum()
-	if infStaminaEnabled and char then
-		local maxStam = tonumber(char:GetAttribute("MaxStamina")) or 100
-		if (tonumber(char:GetAttribute("Stamina")) or 0) < maxStam then
-			char:SetAttribute("Stamina", maxStam)
-		end
+	if infStaminaEnabled then
+		applyInfStamina(true)
 	end
 	if swimSpeedEnabled and root and hum and hum.MoveDirection.Magnitude > 0.05 then
 		local mult = if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift) then 2 else 1
@@ -649,6 +703,8 @@ end
 _G.__MoroFishCleanup = function()
 	running = false
 	pcall(clearEsp)
+	pcall(applyFoodMagnet, false)
+	pcall(applyInfStamina, false)
 	for _, c in ipairs(connections) do
 		pcall(function()
 			c:Disconnect()
