@@ -85,6 +85,8 @@ local cfg = {
 	AbilityDefinitions = safeRequire("AbilityDefinitions"),
 	CombatConfig = safeRequire("CombatConfig"),
 	BossConfig = safeRequire("BossConfig"),
+	MinibossDefinitions = safeRequire("MinibossDefinitions"),
+	SkinConfig = safeRequire("SkinConfig"),
 	AfkConfig = safeRequire("AfkConfig"),
 }
 
@@ -98,6 +100,7 @@ local remotes = {
 	WheelSpin = Remotes:FindFirstChild("WheelSpin"),
 	Rebirth = Remotes:FindFirstChild("Rebirth"),
 	Respawn = Remotes:FindFirstChild("Respawn"),
+	UseRevive = Remotes:FindFirstChild("UseRevive"),
 	PvpEvent = Remotes:FindFirstChild("PvpEvent"),
 	Afk = Remotes:FindFirstChild("Afk"),
 	Travel = Remotes:FindFirstChild("Travel"),
@@ -184,11 +187,14 @@ local st = {
 	autoTpFood = false,
 	foodMode = "Best XP Food (Void-Safe)",
 	autoDodge = false,
+	antiVoid = false,
+	autoRevive = true,
 	autoRespawn = true,
 	biteAura = false,
 	biteRange = 65,
 	biteFilter = "Wild Fish + Minibosses",
 	autoChase = false,
+	huntMinibosses = false,
 	autoAbility = false,
 	noAbilityCd = false,
 	noBiteCd = false,
@@ -385,6 +391,24 @@ FoodSec:AddToggle({
 })
 
 FoodSec:AddToggle({
+	Name = "Anti-Void Boundary Guard",
+	Description = "Не даёт заплыть в Void за границы карты (возвращает обратно)",
+	Default = false,
+	Callback = function(state)
+		st.antiVoid = state
+	end,
+})
+
+FoodSec:AddToggle({
+	Name = "Auto Use Revive (Save XP)",
+	Description = "При смерти тратит Revive вместо Respawn, если Revives > 0",
+	Default = true,
+	Callback = function(state)
+		st.autoRevive = state
+	end,
+})
+
+FoodSec:AddToggle({
 	Name = "Auto Respawn",
 	Description = "Автоматически возрождается при смерти (Remotes.Respawn)",
 	Default = true,
@@ -446,6 +470,15 @@ BiteSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		st.autoChase = state
+	end,
+})
+
+BiteSec:AddToggle({
+	Name = "Auto Hunt Minibosses (Biome Hop)",
+	Description = "Облетает биомы из MinibossDefinitions в поиске минибоссов (6x XP) и убивает их",
+	Default = false,
+	Callback = function(state)
+		st.huntMinibosses = state
 	end,
 })
 
@@ -563,6 +596,7 @@ AutoRewSec:AddToggle({
 	end,
 })
 
+local origCosmeticsAttr: any = nil
 AutoRewSec:AddToggle({
 	Name = "Unlock Client Passes (Magnet+ / VIP)",
 	Description = "Включает Passes на клиенте (2x клиентский магнит и UI пассов)",
@@ -570,6 +604,49 @@ AutoRewSec:AddToggle({
 	Callback = function(state)
 		pcall(function()
 			LocalPlayer:SetAttribute("Passes", if state then "DoubleXP,DoubleCoins,VIP,LuckyCards,ThickSkin,FoodMagnet" else "")
+		end)
+	end,
+})
+
+AutoRewSec:AddToggle({
+	Name = "Unlock Client Skins (Cosmetics UI)",
+	Description = "Добавляет все скины из SkinConfig в клиентский Cosmetics JSON для предпросмотра",
+	Default = false,
+	Callback = function(state)
+		local hs = game:GetService("HttpService")
+		if origCosmeticsAttr == nil then
+			origCosmeticsAttr = LocalPlayer:GetAttribute("Cosmetics") or "{}"
+		end
+		if not state then
+			pcall(function()
+				LocalPlayer:SetAttribute("Cosmetics", origCosmeticsAttr)
+			end)
+			return
+		end
+		pcall(function()
+			local data = hs:JSONDecode(tostring(origCosmeticsAttr))
+			if type(data) ~= "table" then
+				data = { owned = {}, skins = {}, crates = 0, opened = 0 }
+			end
+			data.owned = data.owned or {}
+			local ownedSet = {}
+			for _, v in ipairs(data.owned) do
+				ownedSet[v] = true
+			end
+			local forms = (cfg.ProgressionConfig and cfg.ProgressionConfig.Forms) or {}
+			local skins = (cfg.SkinConfig and cfg.SkinConfig.Skins) or {}
+			for spId, _ in pairs(forms) do
+				for _, sk in ipairs(skins) do
+					if type(sk) == "table" and sk.id then
+						local key = "skin:" .. tostring(spId) .. ":" .. tostring(sk.id)
+						if not ownedSet[key] then
+							ownedSet[key] = true
+							table.insert(data.owned, key)
+						end
+					end
+				end
+			end
+			LocalPlayer:SetAttribute("Cosmetics", hs:JSONEncode(data))
 		end)
 	end,
 })
@@ -811,22 +888,23 @@ EspSec:AddToggle({
 -- ===================================================================== --
 --                                 LOOPS                                 --
 -- ===================================================================== --
-local function getFilteredCreatures(maxRange: number): { { model: Model, part: BasePart, dist: number, isBoss: boolean } }
+local function getFilteredCreatures(maxRange: number, overrideFilter: string?): { { model: Model, part: BasePart, dist: number, isBoss: boolean } }
 	local char = getChar()
 	local root = getRoot()
 	local res = {}
 	if not char or not root then
 		return res
 	end
+	local filter = overrideFilter or st.biteFilter
 	for _, model in ipairs(CollectionService:GetTagged("Creature")) do
 		if model ~= char and model:IsA("Model") then
 			if not model:GetAttribute("Protected") and not model:GetAttribute("Dead") and not model:GetAttribute("HiddenUntil") then
 				local isPlayer = Players:GetPlayerFromCharacter(model) ~= nil
 				local isBoss = (model:GetAttribute("Boss") ~= nil) or (model:GetAttribute("Miniboss") ~= nil)
 				local allowed = false
-				if st.biteFilter == "All (Incl. Players)" then
+				if filter == "All (Incl. Players)" then
 					allowed = true
-				elseif st.biteFilter == "Bosses Only" then
+				elseif filter == "Bosses Only" then
 					allowed = isBoss
 				else
 					allowed = not isPlayer
@@ -908,9 +986,23 @@ task.spawn(function()
 	end
 end)
 
--- Combat: Auto Bite Aura + Auto Chase + Auto Ability + Auto Dodge
+-- Combat: Auto Bite Aura + Auto Chase + Miniboss Hunter + Auto Ability + Auto Dodge
 task.spawn(function()
 	local fleeingUntil = 0
+	local mbBiomes = {}
+	if cfg.MinibossDefinitions and type(cfg.MinibossDefinitions.Biomes) == "table" and cfg.BiomeDefinitions and type(cfg.BiomeDefinitions.Biomes) == "table" then
+		for bName, _ in pairs(cfg.MinibossDefinitions.Biomes) do
+			local bInfo = cfg.BiomeDefinitions.Biomes[bName]
+			if bInfo and bInfo.center then
+				local c = bInfo.center
+				local y = if bName == "LavaLakes" then -520 elseif bName == "TreeSpires" then -460 elseif bName == "BloodKelp" or bName == "JellyCaves" then -290 else -120
+				table.insert(mbBiomes, Vector3.new(c.X, y, c.Z))
+			end
+		end
+	end
+	local mbIdx = 1
+	local lastMbHop = 0
+
 	while running do
 		local root = getRoot()
 		local char = getChar()
@@ -918,6 +1010,12 @@ task.spawn(function()
 			local hp = tonumber(char:GetAttribute("Health")) or 1
 			local mhp = tonumber(char:GetAttribute("MaxHealth")) or 1
 			local voidWarn = LocalPlayer:GetAttribute("VoidWarn") == true
+			if st.antiVoid and (not isPointInPlayableArea(root.Position) or voidWarn) then
+				root.CFrame = CFrame.new(getSafePoint())
+				root.AssemblyLinearVelocity = Vector3.zero
+				task.wait(0.2)
+				continue
+			end
 			if st.autoDodge and ((mhp > 0 and (hp / mhp) < 0.45) or voidWarn) then
 				fleeingUntil = os.clock() + 4
 			end
@@ -928,7 +1026,33 @@ task.spawn(function()
 				continue
 			end
 
-			if st.autoChase then
+			if st.huntMinibosses then
+				local bosses = getFilteredCreatures(900, "Bosses Only")
+				local target = bosses[1]
+				if target then
+					if target.dist > 14 then
+						local dir = (target.part.Position - root.Position)
+						local u = if dir.Magnitude > 0.01 then dir.Unit else Vector3.new(0, 0, 1)
+						root.CFrame = CFrame.new(target.part.Position - u * 6, target.part.Position)
+						root.AssemblyLinearVelocity = Vector3.zero
+					end
+					if remotes.Bite then
+						local dir = (target.part.Position - root.Position)
+						local u = if dir.Magnitude > 0.01 then dir.Unit else root.CFrame.LookVector
+						pcall(function()
+							remotes.Bite:FireServer(u, target.model)
+						end)
+					end
+				elseif #mbBiomes > 0 and os.clock() - lastMbHop >= 3.2 then
+					lastMbHop = os.clock()
+					local pos = mbBiomes[mbIdx]
+					mbIdx = (mbIdx % #mbBiomes) + 1
+					if pos and isPointInPlayableArea(pos) then
+						root.CFrame = CFrame.new(pos)
+						root.AssemblyLinearVelocity = Vector3.zero
+					end
+				end
+			elseif st.autoChase then
 				local list = getFilteredCreatures(600)
 				local first = list[1]
 				if first then
@@ -1066,9 +1190,14 @@ task.spawn(function()
 				remotes.Rebirth:InvokeServer("go")
 			end)
 		end
-		if st.autoRespawn and remotes.Respawn then
-			local ch = getChar()
-			if ch and ch:GetAttribute("Dead") == true then
+		local ch = getChar()
+		if ch and ch:GetAttribute("Dead") == true then
+			local revCount = tonumber(LocalPlayer:GetAttribute("Revives")) or 0
+			if st.autoRevive and revCount > 0 and remotes.UseRevive then
+				pcall(function()
+					remotes.UseRevive:FireServer()
+				end)
+			elseif st.autoRespawn and remotes.Respawn then
 				pcall(function()
 					remotes.Respawn:FireServer()
 				end)
