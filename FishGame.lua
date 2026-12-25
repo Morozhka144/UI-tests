@@ -174,7 +174,7 @@ local function applyFoodMagnet(enabled: boolean)
 	end
 	if enabled then
 		FoodMagnet.Range = foodMagnetRange
-		FoodMagnet.EatReach = math.max(25, foodMagnetRange * 0.25)
+		FoodMagnet.EatReach = foodMagnetOrig.EatReach
 		FoodMagnet.MaxDrift = foodMagnetRange
 		FoodMagnet.FastSpeed = 500
 		FoodMagnet.SlowSpeed = 300
