@@ -65,6 +65,7 @@ local PickUpgradeRemote = Remotes:FindFirstChild("PickUpgrade")
 local RewardsRemote = Remotes:FindFirstChild("Rewards")
 local WheelSpinRemote = Remotes:FindFirstChild("WheelSpin")
 local RebirthRemote = Remotes:FindFirstChild("Rebirth")
+local RespawnRemote = Remotes:FindFirstChild("Respawn")
 
 local UpgradeDefinitions = nil
 pcall(function()
@@ -115,9 +116,9 @@ local function setLabelText(lbl: any, txt: string)
 end
 
 -- State
-local foodMagnetEnabled = false
-local foodMagnetRange = 160
 local autoTpFoodEnabled = false
+local autoRespawnEnabled = true
+local clearWaterEnabled = false
 
 local biteAuraEnabled = false
 local biteAuraRange = 65
@@ -161,67 +162,56 @@ Window:AddSettingsTab()
 local FarmLeft = FarmTab:Column("left")
 local FarmRight = FarmTab:Column("right")
 
-local FoodSec = FarmLeft:CreateSection({ Name = "Food & Growth", Icon = "magnet", Collapsible = true })
-
-local foodMagnetOrig = nil
-local function applyFoodMagnet(enabled: boolean)
-	if not FoodMagnet then
-		return
-	end
-	if not foodMagnetOrig then
-		foodMagnetOrig = {
-			Range = FoodMagnet.Range,
-			EatReach = FoodMagnet.EatReach,
-			MaxDrift = FoodMagnet.MaxDrift,
-			FastSpeed = FoodMagnet.FastSpeed,
-			SlowSpeed = FoodMagnet.SlowSpeed,
-		}
-	end
-	if enabled then
-		FoodMagnet.Range = foodMagnetRange
-		FoodMagnet.EatReach = foodMagnetOrig.EatReach
-		FoodMagnet.MaxDrift = foodMagnetRange
-		FoodMagnet.FastSpeed = 500
-		FoodMagnet.SlowSpeed = 300
-	else
-		FoodMagnet.Range = foodMagnetOrig.Range
-		FoodMagnet.EatReach = foodMagnetOrig.EatReach
-		FoodMagnet.MaxDrift = foodMagnetOrig.MaxDrift
-		FoodMagnet.FastSpeed = foodMagnetOrig.FastSpeed
-		FoodMagnet.SlowSpeed = foodMagnetOrig.SlowSpeed
-	end
-end
-
-FoodSec:AddToggle({
-	Name = "Food Magnet (Real)",
-	Description = "Модифицирует FoodMagnet — сама игра притягивает всю еду в радиусе к пасти",
-	Default = false,
-	Callback = function(state)
-		foodMagnetEnabled = state
-		applyFoodMagnet(state)
-	end,
-})
-
-FoodSec:AddSlider({
-	Name = "Magnet Radius",
-	Min = 30,
-	Max = 350,
-	Default = 160,
-	Decimals = 0,
-	Callback = function(v)
-		foodMagnetRange = v
-		if foodMagnetEnabled then
-			applyFoodMagnet(true)
-		end
-	end,
-})
+local FoodSec = FarmLeft:CreateSection({ Name = "Food & Growth", Icon = "zap", Collapsible = true })
 
 FoodSec:AddToggle({
 	Name = "Auto Farm Food (TP)",
-	Description = "Телепортируется к ближайшей еде по всей карте",
+	Description = "Телепортируется к ближайшей еде и ждёт её съедания",
 	Default = false,
 	Callback = function(state)
 		autoTpFoodEnabled = state
+	end,
+})
+
+FoodSec:AddToggle({
+	Name = "Auto Respawn",
+	Description = "Автоматически возрождается при смерти (Remotes.Respawn)",
+	Default = true,
+	Callback = function(state)
+		autoRespawnEnabled = state
+	end,
+})
+
+FoodSec:AddButton({
+	Name = "TP to Safe Zone",
+	Callback = function()
+		local root = getRoot()
+		if not root then
+			return
+		end
+		for _, sz in ipairs(CollectionService:GetTagged("SafeZone")) do
+			local p = if sz:IsA("BasePart") then sz else sz:FindFirstChildWhichIsA("BasePart", true)
+			if p then
+				root.CFrame = p.CFrame + Vector3.new(0, 5, 0)
+				root.AssemblyLinearVelocity = Vector3.zero
+				return
+			end
+		end
+		Window:Notify({ Title = "TP", Text = "SafeZone не найдена", Type = "warning" })
+	end,
+})
+
+FoodSec:AddButton({
+	Name = "TP to VoidLeviathan",
+	Callback = function()
+		local root = getRoot()
+		local vl = workspace:FindFirstChild("VoidLeviathan")
+		if root and vl then
+			root.CFrame = vl:GetPivot() + Vector3.new(0, 15, 25)
+			root.AssemblyLinearVelocity = Vector3.zero
+		else
+			Window:Notify({ Title = "Boss", Text = "VoidLeviathan не найден", Type = "warning" })
+		end
 	end,
 })
 
@@ -450,6 +440,37 @@ EspSec:AddToggle({
 })
 
 EspSec:AddToggle({
+	Name = "Clear Water (Fullbright)",
+	Description = "Убирает подводный фильтр, туман и размытие для идеальной видимости",
+	Default = false,
+	Callback = function(state)
+		clearWaterEnabled = state
+		local lg = game:GetService("Lighting")
+		if state then
+			lg.Brightness = 2
+			local ug = lg:FindFirstChild("UnderwaterGrade")
+			if ug and ug:IsA("ColorCorrectionEffect") then
+				ug.Enabled = false
+			end
+			local bl = lg:FindFirstChild("Blur")
+			if bl and bl:IsA("BlurEffect") then
+				bl.Enabled = false
+			end
+			local atm = lg:FindFirstChildOfClass("Atmosphere")
+			if atm then
+				atm.Density = 0
+			end
+		else
+			lg.Brightness = 0.65
+			local ug = lg:FindFirstChild("UnderwaterGrade")
+			if ug and ug:IsA("ColorCorrectionEffect") then
+				ug.Enabled = true
+			end
+		end
+	end,
+})
+
+EspSec:AddToggle({
 	Name = "Anti-AFK + NetworkPause Fix",
 	Default = true,
 	Callback = function(state)
@@ -623,6 +644,25 @@ task.spawn(function()
 				RebirthRemote:InvokeServer("go")
 			end)
 		end
+		if autoRespawnEnabled and RespawnRemote then
+			local char = getChar()
+			if char and char:GetAttribute("Dead") == true then
+				pcall(function()
+					RespawnRemote:FireServer()
+				end)
+			end
+		end
+		if clearWaterEnabled then
+			local lg = game:GetService("Lighting")
+			local ug = lg:FindFirstChild("UnderwaterGrade")
+			if ug and ug:IsA("ColorCorrectionEffect") and ug.Enabled then
+				ug.Enabled = false
+			end
+			local atm = lg:FindFirstChildOfClass("Atmosphere")
+			if atm and atm.Density > 0 then
+				atm.Density = 0
+			end
+		end
 		if espEnabled then
 			local char = getChar()
 			for _, m in ipairs(CollectionService:GetTagged("Creature")) do
@@ -733,7 +773,6 @@ end
 _G.__MoroFishCleanup = function()
 	running = false
 	pcall(clearEsp)
-	pcall(applyFoodMagnet, false)
 	pcall(applyInfStamina, false)
 	pcall(applyNoAbilityCooldown, false)
 	for _, c in ipairs(connections) do
