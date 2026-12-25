@@ -66,6 +66,7 @@ local RewardsRemote = Remotes:FindFirstChild("Rewards")
 local WheelSpinRemote = Remotes:FindFirstChild("WheelSpin")
 local RebirthRemote = Remotes:FindFirstChild("Rebirth")
 local RespawnRemote = Remotes:FindFirstChild("Respawn")
+local PvpEventRemote = Remotes:FindFirstChild("PvpEvent")
 
 local UpgradeDefinitions = nil
 pcall(function()
@@ -82,6 +83,10 @@ end)
 local AbilityDefinitions = nil
 pcall(function()
 	AbilityDefinitions = require(ReplicatedStorage.Shared.AbilityDefinitions)
+end)
+local CombatConfig = nil
+pcall(function()
+	CombatConfig = require(ReplicatedStorage.Shared.CombatConfig)
 end)
 
 local running = true
@@ -126,6 +131,8 @@ local biteIncludePlayers = false
 local autoChaseCreatures = false
 local autoAbilityEnabled = false
 local noAbilityCooldownEnabled = false
+local noBiteCooldownEnabled = false
+local opLungeEnabled = false
 
 local autoPickUpgradeEnabled = false
 local autoRewardsEnabled = false
@@ -289,6 +296,80 @@ BiteSec:AddToggle({
 	end,
 })
 
+local origCombatVals = nil
+local function syncCombatConfig()
+	if not CombatConfig then
+		return
+	end
+	if not origCombatVals then
+		origCombatVals = {
+			BiteCooldown = CombatConfig.BiteCooldown,
+			MissCooldown = CombatConfig.MissCooldown,
+			HitStop = CombatConfig.HitStop,
+			KillStop = CombatConfig.KillStop,
+			LockRange = CombatConfig.LockRange,
+			DashRange = CombatConfig.DashRange,
+			DashSpeed = CombatConfig.DashSpeed,
+		}
+	end
+	if noBiteCooldownEnabled then
+		CombatConfig.BiteCooldown = 0
+		CombatConfig.MissCooldown = 0
+		CombatConfig.HitStop = 0
+		CombatConfig.KillStop = 0
+	else
+		CombatConfig.BiteCooldown = origCombatVals.BiteCooldown
+		CombatConfig.MissCooldown = origCombatVals.MissCooldown
+		CombatConfig.HitStop = origCombatVals.HitStop
+		CombatConfig.KillStop = origCombatVals.KillStop
+	end
+	if opLungeEnabled then
+		CombatConfig.LockRange = 200
+		CombatConfig.DashRange = 50
+		CombatConfig.DashSpeed = 2.5
+	else
+		CombatConfig.LockRange = origCombatVals.LockRange
+		CombatConfig.DashRange = origCombatVals.DashRange
+		CombatConfig.DashSpeed = origCombatVals.DashSpeed
+	end
+end
+
+BiteSec:AddToggle({
+	Name = "No Bite Cooldown & No HitStop",
+	Description = "Убирает клиентское КД укуса и микрофриз при ударе (CombatConfig)",
+	Default = false,
+	Callback = function(state)
+		noBiteCooldownEnabled = state
+		syncCombatConfig()
+	end,
+})
+
+BiteSec:AddToggle({
+	Name = "OP Bite Lunge / Lock Range",
+	Description = "Увеличивает дальность рывка и автозахвата цели при укусе",
+	Default = false,
+	Callback = function(state)
+		opLungeEnabled = state
+		syncCombatConfig()
+	end,
+})
+
+BiteSec:AddToggle({
+	Name = "Disable PvP (Safe Farming)",
+	Description = "Отключает PvP через PvpEvent / SettingPvp",
+	Default = false,
+	Callback = function(state)
+		pcall(function()
+			LocalPlayer:SetAttribute("SettingPvp", not state)
+		end)
+		if PvpEventRemote then
+			pcall(function()
+				PvpEventRemote:FireServer(not state)
+			end)
+		end
+	end,
+})
+
 -- ===================================================================== --
 --                          REWARDS & STATS TAB                          --
 -- ===================================================================== --
@@ -341,6 +422,17 @@ AutoRewSec:AddButton({
 				RebirthRemote:InvokeServer("go")
 			end)
 		end
+	end,
+})
+
+AutoRewSec:AddToggle({
+	Name = "Unlock Client Passes (Magnet+ / VIP)",
+	Description = "Выставляет Passes на клиенте (разблокирует клиентские перки вроде 2x Magnet+ и UI)",
+	Default = false,
+	Callback = function(state)
+		pcall(function()
+			LocalPlayer:SetAttribute("Passes", if state then "DoubleXP,DoubleCoins,VIP,LuckyCards,ThickSkin,FoodMagnet" else "")
+		end)
 	end,
 })
 
@@ -775,6 +867,9 @@ _G.__MoroFishCleanup = function()
 	pcall(clearEsp)
 	pcall(applyInfStamina, false)
 	pcall(applyNoAbilityCooldown, false)
+	noBiteCooldownEnabled = false
+	opLungeEnabled = false
+	pcall(syncCombatConfig)
 	for _, c in ipairs(connections) do
 		pcall(function()
 			c:Disconnect()
