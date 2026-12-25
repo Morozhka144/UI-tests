@@ -78,6 +78,10 @@ local FoodMagnet = nil
 pcall(function()
 	FoodMagnet = require(ReplicatedStorage.Shared.FoodMagnet)
 end)
+local AbilityDefinitions = nil
+pcall(function()
+	AbilityDefinitions = require(ReplicatedStorage.Shared.AbilityDefinitions)
+end)
 
 local running = true
 local connections: { RBXScriptConnection } = {}
@@ -120,6 +124,7 @@ local biteAuraRange = 65
 local biteIncludePlayers = false
 local autoChaseCreatures = false
 local autoAbilityEnabled = false
+local noAbilityCooldownEnabled = false
 
 local autoPickUpgradeEnabled = false
 local autoRewardsEnabled = false
@@ -266,6 +271,31 @@ BiteSec:AddToggle({
 	Default = false,
 	Callback = function(state)
 		autoAbilityEnabled = state
+	end,
+})
+
+local origAbilityCD: { [string]: number } = {}
+local function applyNoAbilityCooldown(enabled: boolean)
+	if not AbilityDefinitions or type(AbilityDefinitions.Abilities) ~= "table" then
+		return
+	end
+	for k, v in pairs(AbilityDefinitions.Abilities) do
+		if type(v) == "table" and type(v.cooldown) == "number" then
+			if origAbilityCD[k] == nil then
+				origAbilityCD[k] = v.cooldown
+			end
+			v.cooldown = if enabled then 0 else origAbilityCD[k]
+		end
+	end
+end
+
+BiteSec:AddToggle({
+	Name = "No Ability Cooldown (R)",
+	Description = "Убирает клиентское КД способности на R (cooldown = 0 в AbilityDefinitions)",
+	Default = false,
+	Callback = function(state)
+		noAbilityCooldownEnabled = state
+		applyNoAbilityCooldown(state)
 	end,
 })
 
@@ -705,6 +735,7 @@ _G.__MoroFishCleanup = function()
 	pcall(clearEsp)
 	pcall(applyFoodMagnet, false)
 	pcall(applyInfStamina, false)
+	pcall(applyNoAbilityCooldown, false)
 	for _, c in ipairs(connections) do
 		pcall(function()
 			c:Disconnect()
